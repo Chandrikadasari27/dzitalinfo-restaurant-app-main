@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { themes } from './src/theme/theme';
+import { appStyles } from './src/theme/appStyles';
 import AppLayout from './src/components/AppLayout';
 import LoginScreen from './src/screens/auth/LoginScreen';
 import DashboardScreen from './src/screens/admin/DashboardScreen';
