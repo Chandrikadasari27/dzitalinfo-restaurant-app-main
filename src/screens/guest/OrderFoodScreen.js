@@ -17,6 +17,10 @@ export default function OrderFoodScreen({
   branch = '',
   username = 'staff1',
   defaultTable = 'Room 304',
+  customerName = '',
+  mobile = '',
+  clientCode = '',
+  onOrderPlaced,
 }) {
   const [retryToken, setRetryToken] = useState(0);
 
@@ -24,6 +28,9 @@ export default function OrderFoodScreen({
     branch,
     username,
     tableName: defaultTable,
+    mobile,
+    customerName,
+    clientCode,
     retryToken,
   });
 
@@ -131,11 +138,25 @@ export default function OrderFoodScreen({
 
     const serviceTypeName = serviceMode === 'room' ? 'Room Service' : 'Dine In';
     const targetName = tableOrRoom.trim() || defaultTable;
+    const cleanMobile = String(mobile || '').replace(/\D/g, '');
+    const cleanName = String(customerName || '').trim();
+
+    const enrichedCart = cart.map((entry) => ({
+      ...entry,
+      table_name: targetName,
+      service_type_name: serviceTypeName,
+      remark_prod: entry.remark_prod ?? entry.remark ?? '',
+      mobile: cleanMobile,
+      customer_name: cleanName,
+    }));
 
     try {
-      const res = await handlePlaceOrder(cart, {
+      const res = await handlePlaceOrder(enrichedCart, {
         tableName: targetName,
         serviceTypeName,
+        mobile: cleanMobile,
+        customerName: cleanName,
+        clientCode,
       });
       setCart([]);
       setCartVisible(false);
@@ -144,6 +165,18 @@ export default function OrderFoodScreen({
           ? `Order placed (${res.orderRef}) • $${totalAmount.toFixed(2)}`
           : `Order placed ($${totalAmount.toFixed(2)})`
       );
+      onOrderPlaced?.({
+        orderRef: res?.orderRef || `ORD-${Date.now()}`,
+        branch,
+        mobile: cleanMobile,
+        customerName: cleanName,
+        tableName: targetName,
+        serviceTypeName,
+        totalAmount,
+        items: enrichedCart,
+        status: 'PENDING',
+        createdAt: Date.now(),
+      });
     } catch (err) {
       setCheckoutError(err?.message || 'Could not place order');
     } finally {

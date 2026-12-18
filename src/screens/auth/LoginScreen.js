@@ -6,12 +6,79 @@ import {
   TouchableOpacity,
   StyleSheet,
   SafeAreaView,
+  ActivityIndicator,
 } from 'react-native';
 import { spacing } from '../../theme/theme';
+import {
+  lookupRegistrationByMobile,
+  registerUser,
+} from '../../services/restaurantApi';
+
+const normalizeMobile = (val) => String(val || '').replace(/\D/g, '').slice(0, 15);
 
 export default function LoginScreen({ onLogin, theme }) {
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('1234');
+  const [mode, setMode] = useState('login'); // 'login' | 'register'
+  const [mobile, setMobile] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
+
+  const handleSubmit = async () => {
+    const cleanMobile = normalizeMobile(mobile);
+    const cleanName = fullName.trim();
+
+    if (cleanMobile.length < 10) {
+      setError('Please enter a valid mobile number.');
+      return;
+    }
+
+    if (mode === 'register' && cleanName.length < 2) {
+      setError('Please enter your full name.');
+      return;
+    }
+
+    setError('');
+    setInfo('');
+    setLoading(true);
+
+    try {
+      if (mode === 'login') {
+        const existing = await lookupRegistrationByMobile(cleanMobile);
+        if (!existing) {
+          setMode('register');
+          setInfo('Mobile number not found in registrations. Please register with your full name.');
+          return;
+        }
+
+        const resolvedName =
+          existing.full_name || existing.name || existing.customer_name || 'Guest';
+
+        onLogin?.({
+          username: resolvedName,
+          fullName: resolvedName,
+          mobile: cleanMobile,
+          authMode: 'login',
+        });
+      } else {
+        const created = await registerUser({
+          fullName: cleanName,
+          mobile: cleanMobile,
+        });
+
+        onLogin?.({
+          username: created.fullName,
+          fullName: created.fullName,
+          mobile: created.mobile,
+          authMode: 'register',
+        });
+      }
+    } catch (err) {
+      setError(err?.message || 'Could not complete request. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
@@ -25,14 +92,81 @@ export default function LoginScreen({ onLogin, theme }) {
           Dzitalinfo Restaurant
         </Text>
         <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-          Sign in to manage dining, rooms & master logins
+          {mode === 'login'
+            ? 'Login with your registered mobile number'
+            : 'Register with your full name and mobile number'}
         </Text>
 
-        <Text style={[styles.label, { color: theme.text }]}>Username</Text>
+        <View style={[styles.tabs, { borderColor: theme.border }]}>
+          <TouchableOpacity
+            onPress={() => {
+              setMode('login');
+              setError('');
+              setInfo('');
+            }}
+            style={[
+              styles.tab,
+              mode === 'login' && { backgroundColor: theme.primary },
+            ]}
+          >
+            <Text
+              style={[
+                styles.tabText,
+                { color: mode === 'login' ? theme.primaryText : theme.text },
+              ]}
+            >
+              Login
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => {
+              setMode('register');
+              setError('');
+              setInfo('');
+            }}
+            style={[
+              styles.tab,
+              mode === 'register' && { backgroundColor: theme.primary },
+            ]}
+          >
+            <Text
+              style={[
+                styles.tabText,
+                { color: mode === 'register' ? theme.primaryText : theme.text },
+              ]}
+            >
+              Register
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {mode === 'register' && (
+          <>
+            <Text style={[styles.label, { color: theme.text }]}>Full Name</Text>
+            <TextInput
+              value={fullName}
+              onChangeText={setFullName}
+              placeholder="Enter full name"
+              placeholderTextColor={theme.textSecondary}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.surfaceAlt,
+                  color: theme.text,
+                  borderColor: theme.border,
+                },
+              ]}
+            />
+          </>
+        )}
+
+        <Text style={[styles.label, { color: theme.text }]}>Mobile Number</Text>
         <TextInput
-          value={username}
-          onChangeText={setUsername}
-          placeholder="Enter username"
+          value={mobile}
+          onChangeText={(val) => setMobile(normalizeMobile(val))}
+          keyboardType="phone-pad"
+          placeholder="Enter mobile number"
           placeholderTextColor={theme.textSecondary}
           style={[
             styles.input,
@@ -44,30 +178,24 @@ export default function LoginScreen({ onLogin, theme }) {
           ]}
         />
 
-        <Text style={[styles.label, { color: theme.text }]}>Password</Text>
-        <TextInput
-          value={password}
-          onChangeText={setPassword}
-          secureTextEntry
-          placeholder="Enter password"
-          placeholderTextColor={theme.textSecondary}
-          style={[
-            styles.input,
-            {
-              backgroundColor: theme.surfaceAlt,
-              color: theme.text,
-              borderColor: theme.border,
-            },
-          ]}
-        />
+        {info ? <Text style={styles.infoText}>{info}</Text> : null}
+        {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
         <TouchableOpacity
-          onPress={() => onLogin(username)}
-          style={[styles.button, { backgroundColor: theme.primary }]}
+          onPress={handleSubmit}
+          disabled={loading}
+          style={[
+            styles.button,
+            { backgroundColor: theme.primary, opacity: loading ? 0.7 : 1 },
+          ]}
         >
-          <Text style={[styles.buttonText, { color: theme.primaryText }]}>
-            Sign In
-          </Text>
+          {loading ? (
+            <ActivityIndicator color={theme.primaryText} />
+          ) : (
+            <Text style={[styles.buttonText, { color: theme.primaryText }]}>
+              {mode === 'login' ? 'Login' : 'Register & Continue'}
+            </Text>
+          )}
         </TouchableOpacity>
       </View>
     </SafeAreaView>
@@ -95,7 +223,24 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     fontSize: 13,
-    marginBottom: spacing.lg,
+    marginBottom: spacing.md,
+  },
+  tabs: {
+    flexDirection: 'row',
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 3,
+    marginBottom: spacing.md,
+  },
+  tab: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  tabText: {
+    fontSize: 14,
+    fontWeight: '700',
   },
   label: {
     fontSize: 13,
@@ -109,6 +254,16 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     marginBottom: spacing.md,
     fontSize: 15,
+  },
+  infoText: {
+    color: '#1D4ED8',
+    fontSize: 13,
+    marginBottom: spacing.sm,
+  },
+  errorText: {
+    color: '#DC2626',
+    fontSize: 13,
+    marginBottom: spacing.sm,
   },
   button: {
     paddingVertical: 13,

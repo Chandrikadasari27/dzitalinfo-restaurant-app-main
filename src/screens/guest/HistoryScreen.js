@@ -1,16 +1,19 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
+  RefreshControl,
   ScrollView,
-  View,
+  StyleSheet,
   Text,
   TouchableOpacity,
-  StyleSheet,
+  View,
 } from 'react-native';
 import { spacing } from '../../theme/theme';
+import { buildRestUrl } from '../../config/apiConfig';
 
-const ACTIVITIES = [
+const STATIC_ACTIVITIES = [
   {
-    id: '1',
+    id: 'stay-1',
     type: 'room',
     categoryLabel: 'Active Stay',
     title: 'Room 304 – Deluxe King',
@@ -20,27 +23,7 @@ const ACTIVITIES = [
     badgeType: 'info',
   },
   {
-    id: '2',
-    type: 'food',
-    categoryLabel: 'Food Order',
-    title: 'Order #2042 – Room Service',
-    subtitle: 'Club Sandwich x1, Coffee x1',
-    detail: 'Today, 1:15 PM • Paid $18.50',
-    status: 'DELIVERED',
-    badgeType: 'success',
-  },
-  {
-    id: '3',
-    type: 'food',
-    categoryLabel: 'Food Order',
-    title: 'Table 8 – Lunch Dining',
-    subtitle: 'Salmon Fillet x2, Ice Tea x2',
-    detail: 'Dec 09, 2:45 PM • Paid $62.00',
-    status: 'COMPLETED',
-    badgeType: 'success',
-  },
-  {
-    id: '4',
+    id: 'stay-2',
     type: 'room',
     categoryLabel: 'Past Stay',
     title: 'Room 102 – Standard Queen',
@@ -51,17 +34,205 @@ const ACTIVITIES = [
   },
 ];
 
-export default function HistoryScreen({ theme }) {
-  const [filter, setFilter] = useState('all');
+function digitsOnly(val) {
+  return String(val || '').replace(/\D/g, '');
+}
 
-  const filtered = ACTIVITIES.filter((item) => {
-    if (filter === 'food') return item.type === 'food';
-    if (filter === 'room') return item.type === 'room';
-    return true;
+function last10(val) {
+  const d = digitsOnly(val);
+  return d.length > 10 ? d.slice(-10) : d;
+}
+
+function normalizeOrderStatus(rows) {
+  const statuses = rows.map((r) => String(r?.kot_status || r?.status || '').toLowerCase());
+  const hasBill = rows.some((r) => Boolean(r?.bill_no || r?.invoice_no));
+  const running = rows.map((r) => Number(r?.kot_running_status ?? 1));
+
+  if (statuses.some((s) => s.includes('cancel') || s.includes('void'))) {
+    return { label: 'CANCELLED', badgeType: 'danger' };
+  }
+  if (
+    hasBill ||
+    statuses.some((s) => s.includes('deliver') || s.includes('complete') || s.includes('paid'))
+  ) {
+    return { label: 'DELIVERED', badgeType: 'success' };
+  }
+  if (statuses.some((s) => s.includes('accept') || s.includes('prepar') || s.includes('cook'))) {
+    return { label: 'ACCEPTED', badgeType: 'info' };
+  }
+  if (running.every((n) => n === 0)) {
+    return { label: 'COMPLETED', badgeType: 'success' };
+  }
+  return { label: 'PENDING', badgeType: 'warning' };
+}
+
+function groupKotRowsToOrders(rows, cleanMobile, localOrders = []) {
+  const list = Array.isArray(rows) ? rows : [];
+  const target10 = last10(cleanMobile);
+  const localRefs = new Set(
+    (localOrders || []).map((o) => String(o?.orderRef || '')).filter(Boolean)
+  );
+
+  const hasAnyMobileOnRows = list.some((r) =>
+    Boolean(last10(r?.mobile || r?.customer_mobile || r?.phone))
+  );
+
+  const filtered = list.filter((row) => {
+    const ref = String(row?.order_ref || '');
+    if (localRefs.has(ref)) return true;
+    if (!target10 || !hasAnyMobileOnRows) return true;
+    const row10 = last10(row?.mobile || row?.customer_mobile || row?.phone);
+    return row10 === target10;
   });
 
+  const groups = new Map();
+  for (const row of filtered) {
+    const key = String(row?.order_ref || row?.kot_no || row?.id || Math.random());
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+
+  const remoteOrders = Array.from(groups.entries()).map(([key, items]) => {
+    const first = items[0] || {};
+    const statusInfo = normalizeOrderStatus(items);
+    const subtitle = items
+      .map(
+        (it) =>
+          `${it.item_name || it.name || 'Item'} x${Number(it.item_qty ?? it.qty ?? 1)}`
+      )
+      .join(', ');
+    const total = items.reduce(
+      (sum, it) =>
+        sum + Number(it.item_price ?? it.price ?? 0) * Number(it.item_qty ?? it.qty ?? 1),
+      0
+    );
+
+    return {
+      id: `kot-${key}`,
+      orderRef: first.order_ref || key,
+      type: 'food',
+      categoryLabel: 'Food Order',
+      title: `${first.service_type_name || 'Online Order'} • ${first.table_name || 'Self Order'}`,
+      subtitle,
+      detail: `Ref: ${first.order_ref || key} • $${total.toFixed(2)}`,
+      status: statusInfo.label,
+      badgeType: statusInfo.badgeType,
+      rawItems: items,
+    };
+  });
+
+  const remoteRefs = new Set(remoteOrders.map((o) => String(o.orderRef)));
+  const fallbackLocal = (localOrders || [])
+    .filter((o) => o?.orderRef && !remoteRefs.has(String(o.orderRef)))
+    .map((o) => ({
+      id: `local-${o.orderRef}`,
+      orderRef: o.orderRef,
+      type: 'food',
+      categoryLabel: 'Food Order',
+      title: `${o.serviceTypeName || 'Online Order'} • ${o.tableName || 'Self Order'}`,
+      subtitle: (o.items || [])
+        .map(
+          (it) =>
+            `${it.name || it.item_name || 'Item'} x${Number(it.qty ?? it.item_qty ?? 1)}`
+        )
+        .join(', '),
+      detail: `Ref: ${o.orderRef} • $${Number(o.totalAmount || 0).toFixed(2)}`,
+      status: o.status || 'PENDING',
+      badgeType: 'warning',
+      rawItems: o.items || [],
+    }));
+
+  return [...fallbackLocal, ...remoteOrders];
+}
+
+export default function HistoryScreen({
+  theme,
+  branch = '',
+  mobile = '',
+  localOrders = [],
+  onReorder,
+}) {
+  const [filter, setFilter] = useState('all');
+  const [orders, setOrders] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+
+  const hasLoadedRef = useRef(false);
+  const cleanMobile = useMemo(() => digitsOnly(mobile), [mobile]);
+
+  const fetchOrders = useCallback(
+    async (isPull = false) => {
+      if (isPull) setRefreshing(true);
+      else if (!hasLoadedRef.current) setLoading(true);
+      setError('');
+
+      try {
+        const url = buildRestUrl({
+          transac: 'get_today_kots',
+          ...(branch ? { branch } : {}),
+          ...(cleanMobile ? { mobile: cleanMobile } : {}),
+        });
+
+        const res = await fetch(url);
+        const text = (await res.text()).trim();
+
+        if (!res.ok) {
+          throw new Error(`Request failed (${res.status})`);
+        }
+
+        let parsed = [];
+        if (text) {
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            throw new Error(`Invalid JSON from server: ${text.slice(0, 120)}`);
+          }
+        }
+
+        const rows = Array.isArray(parsed)
+          ? parsed
+          : parsed?.data || parsed?.records || parsed?.kots || [];
+
+        setOrders(groupKotRowsToOrders(rows, cleanMobile, localOrders));
+        hasLoadedRef.current = true;
+      } catch (err) {
+        setError(err?.message || 'Could not refresh order status');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [branch, cleanMobile, localOrders]
+  );
+
+  useEffect(() => {
+    fetchOrders(false);
+    const timer = setInterval(() => {
+      fetchOrders(true);
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [fetchOrders]);
+
+  const displayOrders = useMemo(() => {
+    if (orders.length > 0) return orders;
+    return groupKotRowsToOrders([], cleanMobile, localOrders);
+  }, [orders, cleanMobile, localOrders]);
+
+  const combined = useMemo(() => {
+    const list = [...displayOrders, ...STATIC_ACTIVITIES];
+    if (filter === 'food') return list.filter((item) => item.type === 'food');
+    if (filter === 'room') return list.filter((item) => item.type === 'room');
+    return list;
+  }, [displayOrders, filter]);
+
   return (
-    <ScrollView contentContainerStyle={styles.container}>
+    <ScrollView
+      contentContainerStyle={styles.container}
+      refreshControl={
+        <RefreshControl refreshing={refreshing} onRefresh={() => fetchOrders(true)} />
+      }
+    >
       {/* Filter Tabs */}
       <View style={styles.tabRow}>
         {[
@@ -96,13 +267,31 @@ export default function HistoryScreen({ theme }) {
         })}
       </View>
 
-      {filtered.map((item) => {
+      {error ? (
+        <Text style={[styles.errorText, { color: '#DC2626' }]}>{error}</Text>
+      ) : null}
+
+      {loading && displayOrders.length === 0 ? (
+        <ActivityIndicator size="large" color={theme.primary} style={{ marginVertical: 20 }} />
+      ) : null}
+
+      {combined.map((item) => {
         const badgeBg =
-          item.badgeType === 'info' ? theme.badgeInfoBg : theme.badgeSuccessBg;
+          item.badgeType === 'info'
+            ? theme.badgeInfoBg
+            : item.badgeType === 'success'
+              ? theme.badgeSuccessBg
+              : item.badgeType === 'danger'
+                ? '#FEE2E2'
+                : '#FEF3C7';
         const badgeText =
           item.badgeType === 'info'
             ? theme.badgeInfoText
-            : theme.badgeSuccessText;
+            : item.badgeType === 'success'
+              ? theme.badgeSuccessText
+              : item.badgeType === 'danger'
+                ? '#B91C1C'
+                : '#92400E';
 
         return (
           <View
@@ -133,16 +322,16 @@ export default function HistoryScreen({ theme }) {
               </Text>
             ) : null}
 
-            {item.id === '2' && (
+            {item.type === 'food' && onReorder ? (
               <TouchableOpacity
-                onPress={() => alert('Reordering Order #2042...')}
+                onPress={() => onReorder(item)}
                 style={[styles.reorderBtn, { borderColor: theme.border }]}
               >
                 <Text style={[styles.reorderText, { color: theme.text }]}>
                   Reorder / Receipt
                 </Text>
               </TouchableOpacity>
-            )}
+            ) : null}
           </View>
         );
       })}
@@ -151,7 +340,7 @@ export default function HistoryScreen({ theme }) {
 }
 
 const styles = StyleSheet.create({
-  container: { padding: spacing.md },
+  container: { padding: spacing.md, paddingBottom: 40 },
   tabRow: { flexDirection: 'row', gap: 8, marginBottom: spacing.md },
   tabBtn: {
     paddingHorizontal: 12,
@@ -159,6 +348,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
   },
+  errorText: { fontSize: 12, fontWeight: '600', marginBottom: 10 },
   card: {
     padding: spacing.md,
     borderRadius: 12,

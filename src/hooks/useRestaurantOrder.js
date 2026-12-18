@@ -5,6 +5,9 @@ export function useRestaurantOrder({
   branch = '',
   username = 'staff1',
   tableName = 'Table 1',
+  mobile = '',
+  customerName = '',
+  clientCode = '',
   retryToken = 0,
 }) {
   const [categories, setCategories] = useState([]);
@@ -61,11 +64,18 @@ export function useRestaurantOrder({
   }, [branch, retryToken]);
 
   async function handlePlaceOrder(cartItems, overrides = {}) {
+    const resolvedMobile = String(overrides.mobile ?? mobile ?? '').replace(/\D/g, '');
+    const resolvedCustomerName = String(overrides.customerName ?? customerName ?? '').trim();
+    const resolvedClientCode = String(overrides.clientCode ?? clientCode ?? '').trim();
+
     return submitOrder({
       branch,
       username,
       tableName: overrides.tableName ?? tableName,
       serviceTypeName: overrides.serviceTypeName ?? 'Dine In',
+      mobile: resolvedMobile,
+      customerName: resolvedCustomerName,
+      clientCode: resolvedClientCode,
       cartItems,
     });
   }

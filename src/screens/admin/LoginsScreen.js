@@ -1,157 +1,291 @@
 import React, { useState } from 'react';
 import {
-  ScrollView,
   View,
   Text,
   TextInput,
   TouchableOpacity,
   StyleSheet,
+  SafeAreaView,
+  ActivityIndicator,
 } from 'react-native';
 import { spacing } from '../../theme/theme';
+import {
+  checkMobile,
+  registerCustomer,
+  normalizeMobile,
+} from '../../services/authService';
 
-export default function LoginsScreen({ theme }) {
-  const [users, setUsers] = useState([
-    { id: '1', name: 'Admin Manager', username: 'admin', role: 'Admin', active: true },
-    { id: '2', name: 'Front Desk', username: 'reception1', role: 'Reception', active: true },
-    { id: '3', name: 'Kitchen KOT', username: 'kitchen_staff', role: 'Restaurant', active: true },
-  ]);
-  const [newName, setNewName] = useState('');
-  const [newUsername, setNewUsername] = useState('');
-  const [newRole, setNewRole] = useState('Staff');
+export default function LoginScreen({ onLogin, theme }) {
+  const [mode, setMode] = useState('login'); // 'login' | 'register'
+  const [mobile, setMobile] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
 
-  const handleAddUser = () => {
-    if (!newName.trim() || !newUsername.trim()) return;
-    setUsers([
-      ...users,
-      {
-        id: String(Date.now()),
-        name: newName.trim(),
-        username: newUsername.trim(),
-        role: newRole.trim() || 'Staff',
-        active: true,
-      },
-    ]);
-    setNewName('');
-    setNewUsername('');
+  const handleSubmit = async () => {
+    const cleanMobile = normalizeMobile(mobile);
+    const cleanName = fullName.trim();
+
+    if (cleanMobile.length < 10) {
+      setError('Please enter a valid mobile number.');
+      return;
+    }
+
+    if (mode === 'register' && cleanName.length < 2) {
+      setError('Please enter your full name.');
+      return;
+    }
+
+    setError('');
+    setInfo('');
+    setLoading(true);
+
+    try {
+      if (mode === 'login') {
+        const result = await checkMobile(cleanMobile);
+        if (!result.exists) {
+          setMode('register');
+          setInfo(
+            result.message ||
+              'Mobile number not found in registrations. Please register with your full name.'
+          );
+          return;
+        }
+
+        const existing = result.user || {};
+        const resolvedName =
+          existing.full_name || existing.name || existing.customer_name || 'Guest';
+
+        onLogin?.({
+          username: resolvedName,
+          fullName: resolvedName,
+          mobile: existing.mobile || cleanMobile,
+          authMode: 'login',
+        });
+      } else {
+        const created = await registerCustomer(cleanName, cleanMobile);
+
+        if (!created.success) {
+          if (created.status === 409) {
+            setMode('login');
+            setInfo('Mobile number already registered. Please log in.');
+            return;
+          }
+          setError(created.message || 'Registration failed.');
+          return;
+        }
+
+        const user = created.user || {};
+        const resolvedName = user.name || cleanName;
+
+        onLogin?.({
+          username: resolvedName,
+          fullName: resolvedName,
+          mobile: user.mobile || cleanMobile,
+          authMode: 'register',
+        });
+      }
+    } catch (err) {
+      setError(err?.message || 'Could not complete request. Please try again.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <Text style={[styles.heading, { color: theme.text }]}>
-        Master / Logins
-      </Text>
-
-      {/* Add New Login Form */}
+    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <View
         style={[
           styles.card,
           { backgroundColor: theme.surface, borderColor: theme.border },
         ]}
       >
-        <Text style={[styles.cardTitle, { color: theme.text }]}>
-          Add Staff Login
+        <Text style={[styles.title, { color: theme.text }]}>
+          Dzitalinfo Restaurant
         </Text>
+        <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
+          {mode === 'login'
+            ? 'Login with your registered mobile number'
+            : 'Register with your full name and mobile number'}
+        </Text>
+
+        <View style={[styles.tabs, { borderColor: theme.border }]}>
+          <TouchableOpacity
+            onPress={() => {
+              setMode('login');
+              setError('');
+              setInfo('');
+            }}
+            style={[
+              styles.tab,
+              mode === 'login' && { backgroundColor: theme.primary },
+            ]}
+          >
+            <Text
+              style={[
+                styles.tabText,
+                { color: mode === 'login' ? theme.primaryText : theme.text },
+              ]}
+            >
+              Login
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => {
+              setMode('register');
+              setError('');
+              setInfo('');
+            }}
+            style={[
+              styles.tab,
+              mode === 'register' && { backgroundColor: theme.primary },
+            ]}
+          >
+            <Text
+              style={[
+                styles.tabText,
+                { color: mode === 'register' ? theme.primaryText : theme.text },
+              ]}
+            >
+              Register
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {mode === 'register' && (
+          <>
+            <Text style={[styles.label, { color: theme.text }]}>Full Name</Text>
+            <TextInput
+              value={fullName}
+              onChangeText={setFullName}
+              placeholder="Enter full name"
+              placeholderTextColor={theme.textSecondary}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.surfaceAlt,
+                  color: theme.text,
+                  borderColor: theme.border,
+                },
+              ]}
+            />
+          </>
+        )}
+
+        <Text style={[styles.label, { color: theme.text }]}>Mobile Number</Text>
         <TextInput
-          value={newName}
-          onChangeText={setNewName}
-          placeholder="Full Name"
+          value={mobile}
+          onChangeText={(val) => setMobile(normalizeMobile(val))}
+          keyboardType="phone-pad"
+          placeholder="Enter mobile number"
           placeholderTextColor={theme.textSecondary}
           style={[
             styles.input,
-            { backgroundColor: theme.surfaceAlt, color: theme.text, borderColor: theme.border },
+            {
+              backgroundColor: theme.surfaceAlt,
+              color: theme.text,
+              borderColor: theme.border,
+            },
           ]}
         />
-        <TextInput
-          value={newUsername}
-          onChangeText={setNewUsername}
-          placeholder="Username"
-          placeholderTextColor={theme.textSecondary}
-          style={[
-            styles.input,
-            { backgroundColor: theme.surfaceAlt, color: theme.text, borderColor: theme.border },
-          ]}
-        />
-        <TextInput
-          value={newRole}
-          onChangeText={setNewRole}
-          placeholder="Role (Admin / Reception / Restaurant)"
-          placeholderTextColor={theme.textSecondary}
-          style={[
-            styles.input,
-            { backgroundColor: theme.surfaceAlt, color: theme.text, borderColor: theme.border },
-          ]}
-        />
+
+        {info ? <Text style={styles.infoText}>{info}</Text> : null}
+        {error ? <Text style={styles.errorText}>{error}</Text> : null}
+
         <TouchableOpacity
-          onPress={handleAddUser}
-          style={[styles.addBtn, { backgroundColor: theme.primary }]}
+          onPress={handleSubmit}
+          disabled={loading}
+          style={[
+            styles.button,
+            { backgroundColor: theme.primary, opacity: loading ? 0.7 : 1 },
+          ]}
         >
-          <Text style={[styles.addBtnText, { color: theme.primaryText }]}>
-            + Create Login
-          </Text>
+          {loading ? (
+            <ActivityIndicator color={theme.primaryText} />
+          ) : (
+            <Text style={[styles.buttonText, { color: theme.primaryText }]}>
+              {mode === 'login' ? 'Login' : 'Register & Continue'}
+            </Text>
+          )}
         </TouchableOpacity>
       </View>
-
-      {/* Existing Logins List */}
-      {users.map((u) => (
-        <View
-          key={u.id}
-          style={[
-            styles.userCard,
-            { backgroundColor: theme.surface, borderColor: theme.border },
-          ]}
-        >
-          <View>
-            <Text style={[styles.userName, { color: theme.text }]}>{u.name}</Text>
-            <Text style={[styles.userMeta, { color: theme.textSecondary }]}>
-              @{u.username} • {u.role}
-            </Text>
-          </View>
-          <View style={[styles.badge, { backgroundColor: theme.badgeSuccessBg }]}>
-            <Text style={[styles.badgeText, { color: theme.badgeSuccessText }]}>
-              ACTIVE
-            </Text>
-          </View>
-        </View>
-      ))}
-    </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: spacing.md },
-  heading: { fontSize: 18, fontWeight: '800', marginBottom: spacing.sm },
+  container: {
+    flex: 1,
+    justifyContent: 'center',
+    padding: spacing.lg,
+  },
   card: {
-    padding: spacing.md,
-    borderRadius: 12,
+    padding: spacing.lg,
+    borderRadius: 16,
     borderWidth: 1,
+    maxWidth: 420,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  title: {
+    fontSize: 22,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  subtitle: {
+    fontSize: 13,
     marginBottom: spacing.md,
   },
-  cardTitle: { fontSize: 15, fontWeight: '700', marginBottom: spacing.sm },
+  tabs: {
+    flexDirection: 'row',
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 3,
+    marginBottom: spacing.md,
+  },
+  tab: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  tabText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  label: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginBottom: 6,
+  },
   input: {
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 10,
     paddingHorizontal: 12,
-    paddingVertical: 9,
-    marginBottom: spacing.sm,
-    fontSize: 14,
+    paddingVertical: 10,
+    marginBottom: spacing.md,
+    fontSize: 15,
   },
-  addBtn: {
-    paddingVertical: 11,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  addBtnText: { fontWeight: '700', fontSize: 14 },
-  userCard: {
-    padding: spacing.md,
-    borderRadius: 12,
-    borderWidth: 1,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+  infoText: {
+    color: '#1D4ED8',
+    fontSize: 13,
     marginBottom: spacing.sm,
   },
-  userName: { fontSize: 15, fontWeight: '700' },
-  userMeta: { fontSize: 12, marginTop: 2 },
-  badge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  badgeText: { fontSize: 11, fontWeight: '700' },
+  errorText: {
+    color: '#DC2626',
+    fontSize: 13,
+    marginBottom: spacing.sm,
+  },
+  button: {
+    paddingVertical: 13,
+    borderRadius: 10,
+    alignItems: 'center',
+    marginTop: spacing.xs,
+  },
+  buttonText: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
 });

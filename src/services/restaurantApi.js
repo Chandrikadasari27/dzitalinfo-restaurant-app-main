@@ -1,4 +1,5 @@
 import { buildRestUrl } from '../config/apiConfig';
+import { checkMobile, registerCustomer } from './authService';
 
 function extractList(payload) {
   if (Array.isArray(payload)) return payload;
@@ -6,19 +7,20 @@ function extractList(payload) {
   if (Array.isArray(payload?.records)) return payload.records;
   if (Array.isArray(payload?.items)) return payload.items;
   if (Array.isArray(payload?.groups)) return payload.groups;
+  if (Array.isArray(payload?.registrations)) return payload.registrations;
   return [];
 }
 
-async function fetchJsonArray(params) {
+async function fetchJsonPayload(params, options = {}) {
   const url = buildRestUrl(params);
-  const res = await fetch(url);
+  const res = await fetch(url, options);
   const text = await res.text();
 
   let parsed = null;
   try {
-    parsed = text ? JSON.parse(text) : [];
+    parsed = text ? JSON.parse(text) : {};
   } catch {
-    parsed = [];
+    parsed = { message: text };
   }
 
   if (!res.ok) {
@@ -27,13 +29,44 @@ async function fetchJsonArray(params) {
         ? parsed.error || parsed.message || ''
         : '';
     const err = new Error(
-      serverMsg ? `Request failed (${res.status}): ${serverMsg}` : `Request failed (${res.status})`
+      serverMsg
+        ? `Request failed (${res.status}): ${serverMsg}`
+        : `Request failed (${res.status})`
     );
     err.status = res.status;
+    err.data = parsed;
     throw err;
   }
 
+  return parsed;
+}
+
+async function fetchJsonArray(params) {
+  const parsed = await fetchJsonPayload(params);
   return extractList(parsed);
+}
+
+export async function lookupRegistrationByMobile(mobile) {
+  const result = await checkMobile(mobile);
+  return result.exists ? result.user || { mobile } : null;
+}
+
+export async function registerUser({ fullName, mobile }) {
+  const cleanName = String(fullName || '').trim();
+  const created = await registerCustomer(cleanName, mobile);
+
+  if (!created.success) {
+    const err = new Error(created.message || 'Registration failed');
+    err.status = created.status;
+    throw err;
+  }
+
+  const user = created.user || {};
+  return {
+    fullName: user.name || user.full_name || cleanName,
+    mobile: user.mobile || mobile,
+    raw: created,
+  };
 }
 
 export async function getCategories({ branch = '' } = {}) {
@@ -54,7 +87,6 @@ export async function getCategories({ branch = '' } = {}) {
       })
       .filter(Boolean);
   } catch (err) {
-    // Fallback if filtered query hits a server 500 and branch was passed
     if (branch) {
       const fallbackRows = await fetchJsonArray({
         transac: 'get',
@@ -83,7 +115,6 @@ export async function getMenuItems({ branch = '' } = {}) {
     });
     return normalizeItems(rows);
   } catch (err) {
-    // Fallback if filtered query hits a server 500 and branch was passed
     if (branch) {
       const fallbackRows = await fetchJsonArray({
         transac: 'get',
@@ -113,15 +144,30 @@ export async function submitOrder({
   username = 'staff1',
   tableName = 'Table 1',
   serviceTypeName = 'Dine In',
+  mobile = '',
+  customerName = '',
+  clientCode = '',
+  selfOrder = false,
   cartItems = [],
 }) {
   const orderRef = `ORD-${Date.now()}`;
-  const url = buildRestUrl({
+  const cleanMobile = String(mobile || '').replace(/\D/g, '');
+  const cleanName = String(customerName || '').trim();
+  const cleanClientCode = String(clientCode || '').trim();
+
+  const queryParams = {
     transac: 'insert_kot',
     order_ref: orderRef,
     branch,
     username,
-  });
+  };
+
+  if (cleanMobile) queryParams.mobile = cleanMobile;
+  if (cleanName) queryParams.customer_name = cleanName;
+  if (cleanClientCode) queryParams.client_code = cleanClientCode;
+  if (selfOrder) queryParams.self_order = '1';
+
+  const url = buildRestUrl(queryParams);
 
   const payload = cartItems.map((item) => ({
     table_name: item.table_name || tableName,
@@ -130,7 +176,10 @@ export async function submitOrder({
     item_qty: Number(item.qty ?? item.item_qty ?? 1),
     item_price: Number(item.price ?? item.item_price ?? 0),
     remark_prod: item.remark_prod || item.remark || '',
+    branch: item.branch || branch,
     service_type_name: item.service_type_name || serviceTypeName,
+    ...(cleanMobile ? { mobile: cleanMobile } : {}),
+    ...(cleanName ? { customer_name: cleanName } : {}),
   }));
 
   const res = await fetch(url, {
@@ -143,7 +192,10 @@ export async function submitOrder({
   if (!res.ok) {
     throw new Error(result?.message || result?.error || `Order failed (${res.status})`);
   }
-  if (result?.status && result.status !== 'success') {
+  if (
+    result?.status &&
+    !['success', 'ok', 'inserted'].includes(String(result.status).toLowerCase())
+  ) {
     throw new Error(result?.message || `Order failed (${result.status})`);
   }
 
