@@ -1,5 +1,11 @@
-import { useEffect, useState } from 'react';
-import { getCategories, getMenuItems, submitOrder } from '../services/restaurantApi';
+import { useCallback, useEffect, useState } from 'react';
+import { buildRestUrl } from '../config/apiConfig';
+import {
+  getActiveTables,
+  getCategories,
+  getMenuItems,
+  submitOrder,
+} from '../services/restaurantApi';
 
 export function useRestaurantOrder({
   branch = '',
@@ -10,21 +16,65 @@ export function useRestaurantOrder({
   clientCode = '',
   retryToken = 0,
 }) {
+  const [resolvedBranch, setResolvedBranch] = useState(String(branch || '').trim());
+  const [tables, setTables] = useState([]);
+  const [tablesLoading, setTablesLoading] = useState(false);
   const [categories, setCategories] = useState([]);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const refreshTables = useCallback(async () => {
+    setTablesLoading(true);
+    try {
+      let activeBranch = String(branch || '').trim();
+
+      if (!activeBranch) {
+        const res = await fetch(
+          buildRestUrl({
+            transac: 'get',
+            table: 'branches',
+            ...(clientCode ? { client_code: String(clientCode).trim() } : {}),
+          })
+        );
+        const branchRows = await res.json().catch(() => []);
+        const list = Array.isArray(branchRows) ? branchRows : branchRows?.data || [];
+        activeBranch = String(list[0]?.name || list[0]?.branch_name || '').trim();
+      }
+
+      setResolvedBranch(activeBranch);
+
+      if (!activeBranch) {
+        setTables([]);
+        return [];
+      }
+
+      const list = await getActiveTables({ branch: activeBranch, clientCode });
+      setTables(list);
+      return list;
+    } catch {
+      setTables([]);
+      return [];
+    } finally {
+      setTablesLoading(false);
+    }
+  }, [branch, clientCode]);
+
+  useEffect(() => {
+    refreshTables();
+  }, [refreshTables, retryToken]);
+
   useEffect(() => {
     let active = true;
+    const targetBranch = resolvedBranch || String(branch || '').trim();
 
     async function loadData() {
       setLoading(true);
       setError('');
 
       const [catResult, menuResult] = await Promise.allSettled([
-        getCategories({ branch }),
-        getMenuItems({ branch }),
+        getCategories({ branch: targetBranch }),
+        getMenuItems({ branch: targetBranch }),
       ]);
 
       if (!active) return;
@@ -61,15 +111,18 @@ export function useRestaurantOrder({
     return () => {
       active = false;
     };
-  }, [branch, retryToken]);
+  }, [branch, resolvedBranch, retryToken]);
 
   async function handlePlaceOrder(cartItems, overrides = {}) {
     const resolvedMobile = String(overrides.mobile ?? mobile ?? '').replace(/\D/g, '');
     const resolvedCustomerName = String(overrides.customerName ?? customerName ?? '').trim();
     const resolvedClientCode = String(overrides.clientCode ?? clientCode ?? '').trim();
+    const targetBranch = String(
+      overrides.branch ?? resolvedBranch ?? branch ?? ''
+    ).trim();
 
     return submitOrder({
-      branch,
+      branch: targetBranch,
       username,
       tableName: overrides.tableName ?? tableName,
       serviceTypeName: overrides.serviceTypeName ?? 'Dine In',
@@ -80,5 +133,15 @@ export function useRestaurantOrder({
     });
   }
 
-  return { categories, items, loading, error, handlePlaceOrder };
+  return {
+    resolvedBranch,
+    tables,
+    tablesLoading,
+    refreshTables,
+    categories,
+    items,
+    loading,
+    error,
+    handlePlaceOrder,
+  };
 }

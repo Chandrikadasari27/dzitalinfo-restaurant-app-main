@@ -24,7 +24,17 @@ export default function OrderFoodScreen({
 }) {
   const [retryToken, setRetryToken] = useState(0);
 
-  const { categories, items, loading, error, handlePlaceOrder } = useRestaurantOrder({
+  const {
+    resolvedBranch,
+    tables,
+    tablesLoading,
+    refreshTables,
+    categories,
+    items,
+    loading,
+    error,
+    handlePlaceOrder,
+  } = useRestaurantOrder({
     branch,
     username,
     tableName: defaultTable,
@@ -36,6 +46,7 @@ export default function OrderFoodScreen({
 
   const [serviceMode, setServiceMode] = useState('room');
   const [tableOrRoom, setTableOrRoom] = useState(defaultTable);
+  const [selectedTable, setSelectedTable] = useState(null);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState([]);
@@ -136,10 +147,12 @@ export default function OrderFoodScreen({
     setStatusMessage('');
     setCheckoutError('');
 
-    const serviceTypeName = serviceMode === 'room' ? 'Room Service' : 'Dine In';
-    const targetName = tableOrRoom.trim() || defaultTable;
+    const targetName = selectedTable?.name || tableOrRoom.trim() || defaultTable;
+    const serviceTypeName =
+      selectedTable?.service_type_name ||
+      (serviceMode === 'room' ? 'Room Service' : 'Dine In');
     const cleanMobile = String(mobile || '').replace(/\D/g, '');
-    const cleanName = String(customerName || '').trim();
+    const cleanName = String(customerName || username || '').trim();
 
     const enrichedCart = cart.map((entry) => ({
       ...entry,
@@ -151,7 +164,9 @@ export default function OrderFoodScreen({
     }));
 
     try {
+      const activeBranch = resolvedBranch || branch;
       const res = await handlePlaceOrder(enrichedCart, {
+        branch: activeBranch,
         tableName: targetName,
         serviceTypeName,
         mobile: cleanMobile,
@@ -160,6 +175,7 @@ export default function OrderFoodScreen({
       });
       setCart([]);
       setCartVisible(false);
+      refreshTables();
       setStatusMessage(
         res?.orderRef
           ? `Order placed (${res.orderRef}) • $${totalAmount.toFixed(2)}`
@@ -203,47 +219,91 @@ export default function OrderFoodScreen({
           ]}
         />
 
-        {/* Service Mode Switch */}
-        <View
-          style={[
-            styles.modeSwitch,
-            { backgroundColor: theme.surfaceAlt, borderColor: theme.border },
-          ]}
-        >
-          <TouchableOpacity
-            onPress={() => setServiceMode('room')}
-            style={[
-              styles.modeTab,
-              serviceMode === 'room' && { backgroundColor: theme.surface },
-            ]}
-          >
-            <Text style={[styles.modeTitle, { color: theme.text }]}>Room Delivery</Text>
-            <Text style={[styles.modeSub, { color: theme.textSecondary }]}>({defaultTable})</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => setServiceMode('table')}
-            style={[
-              styles.modeTab,
-              serviceMode === 'table' && { backgroundColor: theme.surface },
-            ]}
-          >
-            <Text style={[styles.modeTitle, { color: theme.text }]}>Restaurant</Text>
-            <Text style={[styles.modeSub, { color: theme.textSecondary }]}>Table Service</Text>
-          </TouchableOpacity>
-        </View>
+        {!selectedTable ? (
+          <View style={{ marginBottom: spacing.md }}>
+            <Text style={[styles.modeTitle, { color: theme.text, marginBottom: 8 }]}>
+              Select Table ({tables.length})
+            </Text>
 
-        <TextInput
-          value={tableOrRoom}
-          onChangeText={setTableOrRoom}
-          placeholder={
-            serviceMode === 'room' ? 'Room number (e.g. Room 304)' : 'Table name (e.g. T1)'
-          }
-          placeholderTextColor={theme.textSecondary}
-          style={[
-            styles.searchInput,
-            { backgroundColor: theme.surface, color: theme.text, borderColor: theme.border },
-          ]}
-        />
+            {tablesLoading ? (
+              <ActivityIndicator size="small" color={theme.primary} />
+            ) : tables.length === 0 ? (
+              <View style={[styles.errorBox, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                <Text style={[styles.statusText, { color: theme.textSecondary, marginBottom: 0 }]}>
+                  No online tables found for branch "{resolvedBranch || branch || 'default'}". Using {tableOrRoom || defaultTable}.
+                </Text>
+                <TouchableOpacity
+                  onPress={() =>
+                    setSelectedTable({
+                      id: 'fallback',
+                      name: tableOrRoom.trim() || defaultTable,
+                      status: 'Available',
+                      service_type_name: serviceMode === 'room' ? 'Room Service' : 'Dine In',
+                    })
+                  }
+                  style={[styles.retryBtn, { backgroundColor: theme.primary, marginTop: 8 }]}
+                >
+                  <Text style={[styles.retryBtnText, { color: theme.primaryText || '#FFF' }]}>
+                    Continue with {tableOrRoom.trim() || defaultTable}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              tables.map((tbl) => {
+                const occupied = tbl.status === 'Occupied';
+                return (
+                  <TouchableOpacity
+                    key={`${tbl.service_type_name}-${tbl.name}`}
+                    disabled={occupied}
+                    onPress={() => {
+                      setSelectedTable(tbl);
+                      setTableOrRoom(tbl.name);
+                      setServiceMode(
+                        /room/i.test(tbl.service_type_name) ? 'room' : 'table'
+                      );
+                    }}
+                    style={[
+                      styles.foodCard,
+                      {
+                        backgroundColor: occupied ? '#FEF2F2' : theme.surface,
+                        borderColor: occupied ? '#FCA5A5' : theme.border,
+                        opacity: occupied ? 0.65 : 1,
+                      },
+                    ]}
+                  >
+                    <View style={styles.foodInfo}>
+                      <Text style={[styles.foodName, { color: theme.text }]}>{tbl.name}</Text>
+                      <Text style={[styles.foodTime, { color: theme.textSecondary }]}>
+                        {tbl.service_type_name} • {tbl.status}
+                      </Text>
+                    </View>
+                    <Text style={[styles.checkoutText, { color: theme.primary }]}>
+                      {occupied ? 'Occupied' : 'Select →'}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })
+            )}
+          </View>
+        ) : (
+          <TouchableOpacity
+            onPress={() => {
+              setSelectedTable(null);
+              setCart([]);
+            }}
+            style={[
+              styles.deliveryInfo,
+              { backgroundColor: theme.surfaceAlt, borderColor: theme.border, borderWidth: 1 },
+            ]}
+          >
+            <Text style={[styles.deliveryLabel, { color: theme.textSecondary }]}>
+              ← Change Table
+            </Text>
+            <Text style={[styles.deliveryTarget, { color: theme.text }]}>
+              {selectedTable.name} ({selectedTable.service_type_name})
+            </Text>
+          </TouchableOpacity>
+        )}
 
         {/* Category Pills */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.catRow}>

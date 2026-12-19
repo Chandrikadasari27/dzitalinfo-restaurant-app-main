@@ -126,6 +126,30 @@ export async function getMenuItems({ branch = '' } = {}) {
   }
 }
 
+
+export async function getActiveTables({ branch = '', clientCode = '' } = {}) {
+  if (!branch) return [];
+
+  const params = {
+    transac: 'get',
+    table: 'get_active_table',
+    condition: 'get_status_active_tables',
+    branch,
+  };
+  if (clientCode) params.client_code = String(clientCode).trim();
+
+  const rows = await fetchJsonArray(params);
+  return rows
+    .filter((t) => String(t?.online_order ?? '0') === '1')
+    .map((t, idx) => ({
+      id: String(t?.id ?? idx + 1),
+      name: String(t?.table_name ?? '').trim(),
+      status: t?.table_booked_status === '1' ? 'Occupied' : 'Available',
+      service_type_name: String(t?.service_type_name ?? 'Dine In').trim() || 'Dine In',
+    }))
+    .filter((t) => t.name);
+}
+
 function normalizeItems(rows) {
   return rows.map((item, idx) => ({
     ...item,
@@ -150,7 +174,9 @@ export async function submitOrder({
   selfOrder = false,
   cartItems = [],
 }) {
-  const orderRef = `ORD-${Date.now()}`;
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const orderRef = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}${Math.floor(10 + Math.random() * 90)}`;
   const cleanMobile = String(mobile || '').replace(/\D/g, '');
   const cleanName = String(customerName || '').trim();
   const cleanClientCode = String(clientCode || '').trim();
@@ -165,7 +191,7 @@ export async function submitOrder({
   if (cleanMobile) queryParams.mobile = cleanMobile;
   if (cleanName) queryParams.customer_name = cleanName;
   if (cleanClientCode) queryParams.client_code = cleanClientCode;
-  if (selfOrder) queryParams.self_order = '1';
+  // Intentionally omit self_order & otp_token for already-logged-in app users
 
   const url = buildRestUrl(queryParams);
 
