@@ -1,378 +1,500 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import { spacing } from '../../theme/theme';
-import { buildRestUrl } from '../../config/apiConfig';
+import React, { useMemo, useState } from 'react';
 
-const STATIC_ACTIVITIES = [
-  {
-    id: 'stay-1',
-    type: 'room',
-    categoryLabel: 'Active Stay',
-    title: 'Room 304 – Deluxe King',
-    subtitle: 'Dec 10 – Dec 14',
-    detail: 'Room Charges: $540.00 • Active',
-    status: 'CURRENT STAY',
-    badgeType: 'info',
-  },
-  {
-    id: 'stay-2',
-    type: 'room',
-    categoryLabel: 'Past Stay',
-    title: 'Room 102 – Standard Queen',
-    subtitle: 'Oct 12 – Oct 15 • Paid $360.00',
-    detail: '',
-    status: 'COMPLETED',
-    badgeType: 'success',
-  },
-];
-
-function digitsOnly(val) {
-  return String(val || '').replace(/\D/g, '');
+function formatCurrency(val) {
+  const num = Number(val || 0);
+  return `₹${num.toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
-function last10(val) {
-  const d = digitsOnly(val);
-  return d.length > 10 ? d.slice(-10) : d;
+function parseOrderDate(order) {
+  const raw =
+    order?.created_at ||
+    order?.date ||
+    order?.order_date ||
+    order?.timestamp ||
+    '';
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
-function normalizeOrderStatus(rows) {
-  const statuses = rows.map((r) => String(r?.kot_status || r?.status || '').toLowerCase());
-  const hasBill = rows.some((r) => Boolean(r?.bill_no || r?.invoice_no));
-  const running = rows.map((r) => Number(r?.kot_running_status ?? 1));
-
-  if (statuses.some((s) => s.includes('cancel') || s.includes('void'))) {
-    return { label: 'CANCELLED', badgeType: 'danger' };
-  }
-  if (
-    hasBill ||
-    statuses.some((s) => s.includes('deliver') || s.includes('complete') || s.includes('paid'))
-  ) {
-    return { label: 'DELIVERED', badgeType: 'success' };
-  }
-  if (statuses.some((s) => s.includes('accept') || s.includes('prepar') || s.includes('cook'))) {
-    return { label: 'ACCEPTED', badgeType: 'info' };
-  }
-  if (running.every((n) => n === 0)) {
-    return { label: 'COMPLETED', badgeType: 'success' };
-  }
-  return { label: 'PENDING', badgeType: 'warning' };
+function toInputDate(dateObj) {
+  if (!dateObj) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${dateObj.getFullYear()}-${pad(dateObj.getMonth() + 1)}-${pad(dateObj.getDate())}`;
 }
 
-function groupKotRowsToOrders(rows, cleanMobile, localOrders = []) {
-  const list = Array.isArray(rows) ? rows : [];
-  const target10 = last10(cleanMobile);
-  const localRefs = new Set(
-    (localOrders || []).map((o) => String(o?.orderRef || '')).filter(Boolean)
-  );
-
-  const hasAnyMobileOnRows = list.some((r) =>
-    Boolean(last10(r?.mobile || r?.customer_mobile || r?.phone))
-  );
-
-  const filtered = list.filter((row) => {
-    const ref = String(row?.order_ref || '');
-    if (localRefs.has(ref)) return true;
-    if (!target10 || !hasAnyMobileOnRows) return true;
-    const row10 = last10(row?.mobile || row?.customer_mobile || row?.phone);
-    return row10 === target10;
-  });
-
-  const groups = new Map();
-  for (const row of filtered) {
-    const key = String(row?.order_ref || row?.kot_no || row?.id || Math.random());
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(row);
+function normalizeStatus(order) {
+  const s = String(order?.status || order?.order_status || 'pending')
+    .trim()
+    .toLowerCase();
+  if (['completed', 'paid', 'settled', 'billed'].includes(s)) return 'Completed';
+  if (['accepted', 'approved', 'confirmed', 'preparing', 'kot'].includes(s)) {
+    return 'Accepted';
   }
-
-  const remoteOrders = Array.from(groups.entries()).map(([key, items]) => {
-    const first = items[0] || {};
-    const statusInfo = normalizeOrderStatus(items);
-    const subtitle = items
-      .map(
-        (it) =>
-          `${it.item_name || it.name || 'Item'} x${Number(it.item_qty ?? it.qty ?? 1)}`
-      )
-      .join(', ');
-    const total = items.reduce(
-      (sum, it) =>
-        sum + Number(it.item_price ?? it.price ?? 0) * Number(it.item_qty ?? it.qty ?? 1),
-      0
-    );
-
-    return {
-      id: `kot-${key}`,
-      orderRef: first.order_ref || key,
-      type: 'food',
-      categoryLabel: 'Food Order',
-      title: `${first.service_type_name || 'Online Order'} • ${first.table_name || 'Self Order'}`,
-      subtitle,
-      detail: `Ref: ${first.order_ref || key} • $${total.toFixed(2)}`,
-      status: statusInfo.label,
-      badgeType: statusInfo.badgeType,
-      rawItems: items,
-    };
-  });
-
-  const remoteRefs = new Set(remoteOrders.map((o) => String(o.orderRef)));
-  const fallbackLocal = (localOrders || [])
-    .filter((o) => o?.orderRef && !remoteRefs.has(String(o.orderRef)))
-    .map((o) => ({
-      id: `local-${o.orderRef}`,
-      orderRef: o.orderRef,
-      type: 'food',
-      categoryLabel: 'Food Order',
-      title: `${o.serviceTypeName || 'Online Order'} • ${o.tableName || 'Self Order'}`,
-      subtitle: (o.items || [])
-        .map(
-          (it) =>
-            `${it.name || it.item_name || 'Item'} x${Number(it.qty ?? it.item_qty ?? 1)}`
-        )
-        .join(', '),
-      detail: `Ref: ${o.orderRef} • $${Number(o.totalAmount || 0).toFixed(2)}`,
-      status: o.status || 'PENDING',
-      badgeType: 'warning',
-      rawItems: o.items || [],
-    }));
-
-  return [...fallbackLocal, ...remoteOrders];
+  return 'Pending';
 }
 
-export default function HistoryScreen({
-  theme,
+function getOrderItems(order) {
+  if (Array.isArray(order?.items)) return order.items;
+  if (Array.isArray(order?.cartItems)) return order.cartItems;
+  return [];
+}
+
+function getOrderTotal(order) {
+  if (order?.total != null) return Number(order.total) || 0;
+  if (order?.grand_total != null) return Number(order.grand_total) || 0;
+  return getOrderItems(order).reduce((sum, item) => {
+    const qty = Number(item.item_qty ?? item.qty ?? 1);
+    const price = Number(item.item_price ?? item.price ?? 0);
+    return sum + qty * price;
+  }, 0);
+}
+
+function escapeCsv(val) {
+  const str = String(val ?? '');
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export default function HistoryOrdersSection({
+  orders = [],
+  pendingReceipt = null,
+  clientCode = 'mpdggnaz_mvinnhotel',
   branch = '',
-  mobile = '',
-  localOrders = [],
-  onReorder,
+  customerName = '',
+  customerMobile = '',
+  onRefresh,
+  isRefreshing = false,
 }) {
-  const [filter, setFilter] = useState('all');
-  const [orders, setOrders] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [invoiceOrder, setInvoiceOrder] = useState(null);
 
-  const hasLoadedRef = useRef(false);
-  const cleanMobile = useMemo(() => digitsOnly(mobile), [mobile]);
+  const activePending = useMemo(() => {
+    if (pendingReceipt) return pendingReceipt;
+    return (
+      orders.find((o) => normalizeStatus(o) === 'Pending') || null
+    );
+  }, [pendingReceipt, orders]);
 
-  const fetchOrders = useCallback(
-    async (isPull = false) => {
-      if (isPull) setRefreshing(true);
-      else if (!hasLoadedRef.current) setLoading(true);
-      setError('');
+  const filteredOrders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const fromTime = fromDate ? new Date(`${fromDate}T00:00:00`).getTime() : null;
+    const toTime = toDate ? new Date(`${toDate}T23:59:59.999`).getTime() : null;
 
-      try {
-        const url = buildRestUrl({
-          transac: 'get_today_kots',
-          ...(branch ? { branch } : {}),
-          ...(cleanMobile ? { mobile: cleanMobile } : {}),
-        });
+    return orders.filter((order) => {
+      const status = normalizeStatus(order);
+      if (statusFilter !== 'ALL' && status !== statusFilter) return false;
 
-        const res = await fetch(url);
-        const text = (await res.text()).trim();
+      const d = parseOrderDate(order);
+      if (fromTime !== null && (!d || d.getTime() < fromTime)) return false;
+      if (toTime !== null && (!d || d.getTime() > toTime)) return false;
 
-        if (!res.ok) {
-          throw new Error(`Request failed (${res.status})`);
-        }
+      if (!q) return true;
+      const ref = String(order?.order_ref || order?.orderRef || order?.id || '').toLowerCase();
+      const table = String(order?.table_name || order?.tableName || '').toLowerCase();
+      const itemsText = getOrderItems(order)
+        .map((i) => String(i.item_name || i.name || ''))
+        .join(' ')
+        .toLowerCase();
 
-        let parsed = [];
-        if (text) {
-          try {
-            parsed = JSON.parse(text);
-          } catch {
-            throw new Error(`Invalid JSON from server: ${text.slice(0, 120)}`);
-          }
-        }
+      return (
+        ref.includes(q) ||
+        table.includes(q) ||
+        status.toLowerCase().includes(q) ||
+        itemsText.includes(q)
+      );
+    });
+  }, [orders, searchQuery, fromDate, toDate, statusFilter]);
 
-        const rows = Array.isArray(parsed)
-          ? parsed
-          : parsed?.data || parsed?.records || parsed?.kots || [];
+  function handleExportCsv() {
+    const headers = [
+      'Order Ref',
+      'Date',
+      'Status',
+      'Table',
+      'Items',
+      'Total',
+      'Client Code',
+    ];
+    const rows = filteredOrders.map((order) => {
+      const d = parseOrderDate(order);
+      const dateStr = d ? d.toLocaleString('en-IN') : String(order?.created_at || '');
+      const itemsStr = getOrderItems(order)
+        .map((i) => `${i.item_name || i.name || 'Item'} x${i.item_qty ?? i.qty ?? 1}`)
+        .join('; ');
+      return [
+        order?.order_ref || order?.orderRef || order?.id || '',
+        dateStr,
+        normalizeStatus(order),
+        order?.table_name || order?.tableName || '',
+        itemsStr,
+        getOrderTotal(order).toFixed(2),
+        order?.client_code || clientCode,
+      ]
+        .map(escapeCsv)
+        .join(',');
+    });
 
-        setOrders(groupKotRowsToOrders(rows, cleanMobile, localOrders));
-        hasLoadedRef.current = true;
-      } catch (err) {
-        setError(err?.message || 'Could not refresh order status');
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    },
-    [branch, cleanMobile, localOrders]
-  );
+    const csvContent = [headers.map(escapeCsv).join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `orders_${clientCode}_${toInputDate(new Date())}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
 
-  useEffect(() => {
-    fetchOrders(false);
-    const timer = setInterval(() => {
-      fetchOrders(true);
-    }, 8000);
-    return () => clearInterval(timer);
-  }, [fetchOrders]);
+  function openInvoice(order) {
+    setInvoiceOrder(order);
+  }
 
-  const displayOrders = useMemo(() => {
-    if (orders.length > 0) return orders;
-    return groupKotRowsToOrders([], cleanMobile, localOrders);
-  }, [orders, cleanMobile, localOrders]);
+  function triggerPrint() {
+    window.print();
+  }
 
-  const combined = useMemo(() => {
-    const list = [...displayOrders, ...STATIC_ACTIVITIES];
-    if (filter === 'food') return list.filter((item) => item.type === 'food');
-    if (filter === 'room') return list.filter((item) => item.type === 'room');
-    return list;
-  }, [displayOrders, filter]);
+  function handleExportPdfSummary() {
+    const rowsHtml = filteredOrders
+      .map((order) => {
+        const d = parseOrderDate(order);
+        const dateStr = d ? d.toLocaleString('en-IN') : '-';
+        const ref = order?.order_ref || order?.orderRef || order?.id || '-';
+        const status = normalizeStatus(order);
+        const items = getOrderItems(order)
+          .map((i) => `${i.item_name || i.name || 'Item'} (x${i.item_qty ?? i.qty ?? 1})`)
+          .join(', ');
+        return `<tr>
+          <td>${ref}</td>
+          <td>${dateStr}</td>
+          <td>${status}</td>
+          <td>${items || '-'}</td>
+          <td style="text-align:right;">${formatCurrency(getOrderTotal(order))}</td>
+        </tr>`;
+      })
+      .join('');
+
+    const printWin = window.open('', '_blank', 'width=900,height=700');
+    if (!printWin) return;
+    printWin.document.write(`
+      <html>
+        <head>
+          <title>Orders Report - ${clientCode}</title>
+          <style>
+            body { font-family: Arial, sans-serif; padding: 24px; color: #111; }
+            h2 { margin: 0 0 6px; }
+            p { margin: 0 0 16px; color: #555; font-size: 13px; }
+            table { width: 100%; border-collapse: collapse; font-size: 13px; }
+            th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+            th { background: #f5f5f5; }
+          </style>
+        </head>
+        <body>
+          <h2>Orders Statement</h2>
+          <p>Client: ${clientCode} ${branch ? `| Branch: ${branch}` : ''} | Range: ${fromDate || 'Start'} to ${toDate || 'Now'}</p>
+          <table>
+            <thead>
+              <tr>
+                <th>Order Ref</th>
+                <th>Date</th>
+                <th>Status</th>
+                <th>Details</th>
+                <th style="text-align:right;">Total</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </body>
+      </html>
+    `);
+    printWin.document.close();
+    printWin.focus();
+    printWin.print();
+  }
+
+  const invoiceItems = invoiceOrder ? getOrderItems(invoiceOrder) : [];
+  const invoiceSubtotal = invoiceOrder ? getOrderTotal(invoiceOrder) : 0;
+  const invoiceTax = Number((invoiceSubtotal * 0.05).toFixed(2));
+  const invoiceGrandTotal = invoiceSubtotal + invoiceTax;
 
   return (
-    <ScrollView
-      contentContainerStyle={styles.container}
-      refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={() => fetchOrders(true)} />
-      }
-    >
-      {/* Filter Tabs */}
-      <View style={styles.tabRow}>
-        {[
-          { key: 'all', label: 'All' },
-          { key: 'food', label: 'Restaurant Orders' },
-          { key: 'room', label: 'Room Bookings' },
-        ].map((tab) => {
-          const active = filter === tab.key;
-          return (
-            <TouchableOpacity
-              key={tab.key}
-              onPress={() => setFilter(tab.key)}
-              style={[
-                styles.tabBtn,
-                {
-                  backgroundColor: active ? theme.primary : theme.surface,
-                  borderColor: active ? theme.primary : theme.border,
-                },
-              ]}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Step 5: Pending Receipt Card + Refresh */}
+      <div
+        style={{
+          border: '1px solid #f0b47a',
+          background: '#fff8f2',
+          borderRadius: 12,
+          padding: 16,
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <div>
+            <strong>Pending Receipt</strong>
+            <div style={{ fontSize: 12, color: '#666' }}>
+              {activePending
+                ? `Ref: ${activePending.order_ref || activePending.orderRef || activePending.id || 'N/A'} • Status: ${normalizeStatus(activePending)}`
+                : 'No pending receipt right now'}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {activePending && (
+              <button
+                type="button"
+                onClick={() => openInvoice(activePending)}
+                style={{ padding: '6px 12px', cursor: 'pointer' }}
+              >
+                Print Invoice
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onRefresh && onRefresh()}
+              disabled={isRefreshing}
+              style={{ padding: '6px 12px', cursor: 'pointer' }}
             >
-              <Text
+              {isRefreshing ? 'Refreshing...' : 'Refresh'}
+            </button>
+          </div>
+        </div>
+
+        {activePending && (
+          <div style={{ marginTop: 10, fontSize: 13 }}>
+            <div>
+              <strong>Date:</strong>{' '}
+              {parseOrderDate(activePending)?.toLocaleString('en-IN') ||
+                activePending.created_at ||
+                'Just now'}
+            </div>
+            <div>
+              <strong>Total:</strong> {formatCurrency(getOrderTotal(activePending))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Step 6: Filters + CSV / PDF Exports */}
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: 10,
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}
+      >
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search ref, item, table..."
+            style={{ padding: '6px 10px' }}
+          />
+          <label style={{ fontSize: 12 }}>
+            From{' '}
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+            />
+          </label>
+          <label style={{ fontSize: 12 }}>
+            To{' '}
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+            />
+          </label>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            style={{ padding: '6px 8px' }}
+          >
+            <option value="ALL">All Statuses</option>
+            <option value="Pending">Pending</option>
+            <option value="Accepted">Accepted</option>
+            <option value="Completed">Completed</option>
+          </select>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button type="button" onClick={handleExportCsv} style={{ padding: '6px 12px', cursor: 'pointer' }}>
+            Export CSV/Excel
+          </button>
+          <button type="button" onClick={handleExportPdfSummary} style={{ padding: '6px 12px', cursor: 'pointer' }}>
+            Export PDF
+          </button>
+        </div>
+      </div>
+
+      {/* Orders List + Step 7 Print Invoice */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {filteredOrders.length === 0 ? (
+          <div style={{ padding: 16, border: '1px solid #e5e7eb', borderRadius: 8 }}>
+            No orders match the current filter.
+          </div>
+        ) : (
+          filteredOrders.map((order, idx) => {
+            const status = normalizeStatus(order);
+            const ref = order?.order_ref || order?.orderRef || order?.id || `ORD-${idx + 1}`;
+            const dateObj = parseOrderDate(order);
+            const items = getOrderItems(order);
+
+            return (
+              <div
+                key={ref + idx}
                 style={{
-                  color: active ? theme.primaryText : theme.text,
-                  fontSize: 12,
-                  fontWeight: '600',
+                  border: '1px solid #e5e7eb',
+                  borderRadius: 10,
+                  padding: 14,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  gap: 12,
                 }}
               >
-                {tab.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+                <div>
+                  <div style={{ fontWeight: 600 }}>
+                    #{ref} — <span style={{ color: '#c25900' }}>{status}</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: '#666' }}>
+                    Date: {dateObj ? dateObj.toLocaleString('en-IN') : order?.created_at || 'N/A'}
+                    {order?.table_name ? ` • Table: ${order.table_name}` : ''}
+                  </div>
+                  {items.length > 0 && (
+                    <div style={{ fontSize: 13, marginTop: 6 }}>
+                      {items
+                        .map((i) => `${i.item_name || i.name || 'Item'} × ${i.item_qty ?? i.qty ?? 1}`)
+                        .join(', ')}
+                    </div>
+                  )}
+                  <div style={{ fontWeight: 600, marginTop: 6 }}>
+                    Total: {formatCurrency(getOrderTotal(order))}
+                  </div>
+                </div>
 
-      {error ? (
-        <Text style={[styles.errorText, { color: '#DC2626' }]}>{error}</Text>
-      ) : null}
+                <button
+                  type="button"
+                  onClick={() => openInvoice(order)}
+                  style={{ padding: '6px 12px', cursor: 'pointer' }}
+                >
+                  {status === 'Pending' ? 'Preview / Print Invoice' : 'Print Bill'}
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
 
-      {loading && displayOrders.length === 0 ? (
-        <ActivityIndicator size="large" color={theme.primary} style={{ marginVertical: 20 }} />
-      ) : null}
-
-      {combined.map((item) => {
-        const badgeBg =
-          item.badgeType === 'info'
-            ? theme.badgeInfoBg
-            : item.badgeType === 'success'
-              ? theme.badgeSuccessBg
-              : item.badgeType === 'danger'
-                ? '#FEE2E2'
-                : '#FEF3C7';
-        const badgeText =
-          item.badgeType === 'info'
-            ? theme.badgeInfoText
-            : item.badgeType === 'success'
-              ? theme.badgeSuccessText
-              : item.badgeType === 'danger'
-                ? '#B91C1C'
-                : '#92400E';
-
-        return (
-          <View
-            key={item.id}
-            style={[
-              styles.card,
-              { backgroundColor: theme.surface, borderColor: theme.border },
-            ]}
+      {/* Invoice Print Modal (opens for Pending, Accepted, or Completed) */}
+      {invoiceOrder && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.45)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+            zIndex: 999,
+          }}
+        >
+          <div
+            style={{
+              background: '#fff',
+              color: '#111',
+              borderRadius: 12,
+              padding: 24,
+              width: '100%',
+              maxWidth: 480,
+            }}
           >
-            <View style={styles.cardHeader}>
-              <Text style={[styles.catLabel, { color: theme.textSecondary }]}>
-                {item.categoryLabel}
-              </Text>
-              <View style={[styles.badge, { backgroundColor: badgeBg }]}>
-                <Text style={[styles.badgeText, { color: badgeText }]}>
-                  {item.status}
-                </Text>
-              </View>
-            </View>
+            <h3 style={{ marginTop: 0 }}>
+              Invoice ({normalizeStatus(invoiceOrder)})
+            </h3>
+            <div style={{ fontSize: 13, color: '#444', marginBottom: 12 }}>
+              <div>Order Ref: {invoiceOrder.order_ref || invoiceOrder.orderRef || invoiceOrder.id || 'N/A'}</div>
+              <div>
+                Date:{' '}
+                {parseOrderDate(invoiceOrder)?.toLocaleString('en-IN') ||
+                  invoiceOrder.created_at ||
+                  'N/A'}
+              </div>
+              <div>Client Code: {invoiceOrder.client_code || clientCode}</div>
+              {branch && <div>Branch: {branch}</div>}
+              {(customerName || customerMobile) && (
+                <div>
+                  Guest: {customerName || 'Guest'} {customerMobile ? `(${customerMobile})` : ''}
+                </div>
+              )}
+            </div>
 
-            <Text style={[styles.title, { color: theme.text }]}>{item.title}</Text>
-            <Text style={[styles.sub, { color: theme.textSecondary }]}>
-              {item.subtitle}
-            </Text>
-            {item.detail ? (
-              <Text style={[styles.detail, { color: theme.textSecondary }]}>
-                {item.detail}
-              </Text>
-            ) : null}
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, marginBottom: 12 }}>
+              <thead>
+                <tr>
+                  <th style={{ textAlign: 'left', borderBottom: '1px solid #ddd', padding: 6 }}>Item</th>
+                  <th style={{ textAlign: 'center', borderBottom: '1px solid #ddd', padding: 6 }}>Qty</th>
+                  <th style={{ textAlign: 'right', borderBottom: '1px solid #ddd', padding: 6 }}>Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {invoiceItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={3} style={{ padding: 8, color: '#666' }}>
+                      Order summary item details not returned by backend.
+                    </td>
+                  </tr>
+                ) : (
+                  invoiceItems.map((item, idx) => {
+                    const qty = Number(item.item_qty ?? item.qty ?? 1);
+                    const price = Number(item.item_price ?? item.price ?? 0);
+                    return (
+                      <tr key={idx}>
+                        <td style={{ padding: 6 }}>{item.item_name || item.name || 'Item'}</td>
+                        <td style={{ textAlign: 'center', padding: 6 }}>{qty}</td>
+                        <td style={{ textAlign: 'right', padding: 6 }}>{formatCurrency(qty * price)}</td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
 
-            {item.type === 'food' && onReorder ? (
-              <TouchableOpacity
-                onPress={() => onReorder(item)}
-                style={[styles.reorderBtn, { borderColor: theme.border }]}
-              >
-                <Text style={[styles.reorderText, { color: theme.text }]}>
-                  Reorder / Receipt
-                </Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        );
-      })}
-    </ScrollView>
+            <div style={{ fontSize: 13, borderTop: '1px solid #ddd', paddingTop: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>Subtotal</span>
+                <span>{formatCurrency(invoiceSubtotal)}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>Tax (5%)</span>
+                <span>{formatCurrency(invoiceTax)}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, marginTop: 6 }}>
+                <span>Grand Total</span>
+                <span>{formatCurrency(invoiceGrandTotal)}</span>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 18 }}>
+              <button type="button" onClick={() => setInvoiceOrder(null)} style={{ padding: '6px 12px' }}>
+                Close
+              </button>
+              <button type="button" onClick={triggerPrint} style={{ padding: '6px 12px' }}>
+                Print Invoice
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { padding: spacing.md, paddingBottom: 40 },
-  tabRow: { flexDirection: 'row', gap: 8, marginBottom: spacing.md },
-  tabBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  errorText: { fontSize: 12, fontWeight: '600', marginBottom: 10 },
-  card: {
-    padding: spacing.md,
-    borderRadius: 12,
-    borderWidth: 1,
-    marginBottom: spacing.sm + 4,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  catLabel: { fontSize: 11, fontWeight: '600' },
-  badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
-  badgeText: { fontSize: 10, fontWeight: '700' },
-  title: { fontSize: 15, fontWeight: '800', marginTop: 2 },
-  sub: { fontSize: 13, marginTop: 2 },
-  detail: { fontSize: 12, marginTop: 4 },
-  reorderBtn: {
-    marginTop: 10,
-    paddingVertical: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    alignItems: 'center',
-  },
-  reorderText: { fontSize: 12, fontWeight: '600' },
-});

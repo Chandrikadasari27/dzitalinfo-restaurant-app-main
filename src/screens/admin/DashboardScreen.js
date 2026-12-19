@@ -1,125 +1,128 @@
 import React from 'react';
 import {
-  ScrollView,
   View,
   Text,
   TouchableOpacity,
+  ScrollView,
   StyleSheet,
 } from 'react-native';
 import { spacing } from '../../theme/theme';
 
-export default function DashboardScreen({ user, onNavigate, theme }) {
-  const stats = [
-    { label: 'Active Orders', value: '12' },
-    { label: 'Occupied Rooms', value: '18 / 24' },
-    { label: 'Today Revenue', value: '$1,420' },
-    { label: 'Staff Logins', value: '6' },
-  ];
+const HUB_CARDS = [
+  {
+    route: 'OrderFood',
+    title: 'Order Food & Dining',
+    desc: 'Browse categories, menu items, active tables, and place KOT orders.',
+    tag: 'Primary',
+  },
+  {
+    route: 'BookRooms',
+    title: 'Book a Room',
+    desc: 'Check room availability and manage hotel bookings.',
+    tag: 'Hotel',
+  },
+  {
+    route: 'History',
+    title: 'History & Activity',
+    desc: 'View recent orders, receipts, and reorder past dishes.',
+    tag: 'Orders',
+  },
+  {
+    route: 'Logins',
+    title: 'Master • Logins',
+    desc: 'Inspect registered users and access records.',
+    tag: 'Admin',
+  },
+];
 
+export default function DashboardScreen({ user, clientCode, onNavigate, theme }) {
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <Text style={[styles.greeting, { color: theme.text }]}>
-        Welcome back, {user || 'Admin'}
-      </Text>
-      <Text style={[styles.subtext, { color: theme.textSecondary }]}>
-        Live summary of restaurant & room operations
-      </Text>
+    <ScrollView
+      contentContainerStyle={[styles.container, { backgroundColor: theme.background }]}
+    >
+      <View
+        style={[
+          styles.hero,
+          { backgroundColor: theme.surface, borderColor: theme.border },
+        ]}
+      >
+        <Text style={[styles.welcome, { color: theme.textSecondary }]}>
+          Welcome back
+        </Text>
+        <Text style={[styles.userName, { color: theme.text }]}>
+          {user || 'Guest'}
+        </Text>
+        <Text style={[styles.meta, { color: theme.textSecondary }]}>
+          Active Client Code: {clientCode || 'Not set'}
+        </Text>
+      </View>
 
       <View style={styles.grid}>
-        {stats.map((item) => (
-          <View
-            key={item.label}
+        {HUB_CARDS.map((card) => (
+          <TouchableOpacity
+            key={card.route}
+            onPress={() => onNavigate?.(card.route)}
             style={[
-              styles.statCard,
+              styles.card,
               { backgroundColor: theme.surface, borderColor: theme.border },
             ]}
           >
-            <Text style={[styles.statValue, { color: theme.primary }]}>
-              {item.value}
+            <View style={styles.cardTop}>
+              <Text style={[styles.cardTitle, { color: theme.text }]}>
+                {card.title}
+              </Text>
+              <View style={[styles.badge, { backgroundColor: theme.surfaceAlt }]}>
+                <Text style={[styles.badgeText, { color: theme.primary }]}>
+                  {card.tag}
+                </Text>
+              </View>
+            </View>
+            <Text style={[styles.cardDesc, { color: theme.textSecondary }]}>
+              {card.desc}
             </Text>
-            <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
-              {item.label}
+            <Text style={[styles.cardCta, { color: theme.primary }]}>
+              Open →
             </Text>
-          </View>
+          </TouchableOpacity>
         ))}
       </View>
-
-      <Text style={[styles.sectionTitle, { color: theme.text }]}>
-        Quick Actions
-      </Text>
-      {[
-        { title: 'Order Food & Dining', route: 'OrderFood' },
-        { title: 'Book Rooms & Suites', route: 'BookRooms' },
-        { title: 'History & Activity', route: 'History' },
-        { title: 'Master → Manage Logins', route: 'Logins' },
-      ].map((action) => (
-        <TouchableOpacity
-          key={action.route}
-          onPress={() => onNavigate(action.route)}
-          style={[
-            styles.actionRow,
-            { backgroundColor: theme.surface, borderColor: theme.border },
-          ]}
-        >
-          <Text style={[styles.actionText, { color: theme.text }]}>
-            {action.title}
-          </Text>
-          <Text style={{ color: theme.primary, fontWeight: '700' }}>Open →</Text>
-        </TouchableOpacity>
-      ))}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    padding: spacing.md,
+  container: { padding: spacing.lg, gap: spacing.md },
+  hero: {
+    padding: spacing.lg,
+    borderRadius: 16,
+    borderWidth: 1,
   },
-  greeting: {
-    fontSize: 20,
-    fontWeight: '800',
-  },
-  subtext: {
-    fontSize: 13,
-    marginBottom: spacing.md,
-  },
+  welcome: { fontSize: 13, fontWeight: '600' },
+  userName: { fontSize: 24, fontWeight: '800', marginTop: 2 },
+  meta: { fontSize: 13, marginTop: 6 },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    gap: spacing.md,
+  },
+  card: {
+    flexGrow: 1,
+    flexBasis: 260,
+    padding: spacing.lg,
+    borderRadius: 16,
+    borderWidth: 1,
     justifyContent: 'space-between',
-    marginBottom: spacing.md,
+    gap: spacing.sm,
   },
-  statCard: {
-    width: '48%',
-    padding: spacing.md,
-    borderRadius: 12,
-    borderWidth: 1,
-    marginBottom: spacing.sm + 4,
-  },
-  statValue: {
-    fontSize: 22,
-    fontWeight: '800',
-  },
-  statLabel: {
-    fontSize: 12,
-    marginTop: 4,
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: spacing.sm,
-  },
-  actionRow: {
-    padding: spacing.md,
-    borderRadius: 12,
-    borderWidth: 1,
+  cardTop: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: spacing.sm,
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  actionText: {
-    fontSize: 15,
-    fontWeight: '600',
-  },
+  cardTitle: { fontSize: 17, fontWeight: '800', flex: 1 },
+  badge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999 },
+  badgeText: { fontSize: 11, fontWeight: '700' },
+  cardDesc: { fontSize: 13, lineHeight: 19 },
+  cardCta: { fontSize: 14, fontWeight: '700', marginTop: 4 },
 });

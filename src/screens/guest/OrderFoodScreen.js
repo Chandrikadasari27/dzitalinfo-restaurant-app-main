@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { formatINR } from '../../utils/formatCurrency';
 import {
   ActivityIndicator,
   Modal,
@@ -178,8 +179,8 @@ export default function OrderFoodScreen({
       refreshTables();
       setStatusMessage(
         res?.orderRef
-          ? `Order placed (${res.orderRef}) • $${totalAmount.toFixed(2)}`
-          : `Order placed ($${totalAmount.toFixed(2)})`
+          ? `Order placed (${res.orderRef}) • ${formatINR(totalAmount)}`
+          : `Order placed (${formatINR(totalAmount)})`
       );
       onOrderPlaced?.({
         orderRef: res?.orderRef || `ORD-${Date.now()}`,
@@ -320,7 +321,6 @@ export default function OrderFoodScreen({
               ]}
             />
 
-            {/* Category Pills */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.catRow}>
               {categoryTabs.map((cat) => {
                 const active = selectedCategory === cat;
@@ -397,7 +397,7 @@ export default function OrderFoodScreen({
                         🕒 {prepTime}
                       </Text>
                       <Text style={[styles.foodPrice, { color: theme.text }]}>
-                        ${price.toFixed(2)}
+                        {formatINR(price)}
                       </Text>
                     </View>
                     <TouchableOpacity
@@ -411,10 +411,9 @@ export default function OrderFoodScreen({
               })
             )}
           </>
-      )}
-    </ScrollView>
+        )}
+      </ScrollView>
 
-      {/* Bottom Sticky Cart Bar */}
       {cart.length > 0 && (
         <TouchableOpacity
           activeOpacity={0.9}
@@ -425,14 +424,12 @@ export default function OrderFoodScreen({
           style={styles.cartBar}
         >
           <Text style={styles.cartSummary}>
-            🛒 {totalItemsCount} {totalItemsCount === 1 ? 'Item' : 'Items'} • $
-            {totalAmount.toFixed(2)}
+            🛒 {totalItemsCount} {totalItemsCount === 1 ? 'Item' : 'Items'} • {formatINR(totalAmount)}
           </Text>
           <Text style={styles.checkoutText}>View Cart & Checkout →</Text>
         </TouchableOpacity>
       )}
 
-      {/* Cart & Finalize Order Modal */}
       <Modal
         visible={cartVisible}
         animationType="slide"
@@ -446,7 +443,6 @@ export default function OrderFoodScreen({
               { backgroundColor: theme.surface, borderColor: theme.border },
             ]}
           >
-            {/* Header */}
             <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
               <Text style={[styles.modalTitle, { color: theme.text }]}>
                 Your Cart ({totalItemsCount})
@@ -459,7 +455,6 @@ export default function OrderFoodScreen({
               </TouchableOpacity>
             </View>
 
-            {/* Cart Items List */}
             <ScrollView style={styles.modalList}>
               <View style={[styles.deliveryInfo, { backgroundColor: theme.surfaceAlt }]}>
                 <Text style={[styles.deliveryLabel, { color: theme.textSecondary }]}>
@@ -486,12 +481,12 @@ export default function OrderFoodScreen({
                           {entry.name}
                         </Text>
                         <Text style={[styles.foodTime, { color: theme.textSecondary }]}>
-                          ${Number(entry.price || 0).toFixed(2)} each
+                          {formatINR(entry.price)} each
                         </Text>
                       </View>
 
                       <Text style={[styles.itemLineTotal, { color: theme.text }]}>
-                        ${(Number(entry.price || 0) * Number(entry.qty || 1)).toFixed(2)}
+                        {formatINR(Number(entry.price || 0) * Number(entry.qty || 1))}
                       </Text>
                     </View>
 
@@ -538,14 +533,13 @@ export default function OrderFoodScreen({
               ) : null}
             </ScrollView>
 
-            {/* Footer Summary & Confirm Button */}
             <View style={[styles.modalFooter, { borderTopColor: theme.border }]}>
               <View style={styles.totalRow}>
                 <Text style={[styles.totalLabel, { color: theme.textSecondary }]}>
                   Total Amount
                 </Text>
                 <Text style={[styles.totalValue, { color: theme.text }]}>
-                  ${totalAmount.toFixed(2)}
+                  {formatINR(totalAmount)}
                 </Text>
               </View>
 

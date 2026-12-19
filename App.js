@@ -25,6 +25,7 @@ export default function App() {
   const [customerName, setCustomerName] = useState('');
   const [branch, setBranch] = useState('');
   const [clientCode, setClientCodeState] = useState(getClientCode() || '');
+  const [otpToken, setOtpToken] = useState('');
   const [activeRoute, setActiveRoute] = useState('Dashboard');
   const [recentOrders, setRecentOrders] = useState([]);
 
@@ -54,6 +55,7 @@ export default function App() {
     if (nextMobile) setUserMobile(nextMobile);
     if (nextName) setCustomerName(nextName);
     if (nextBranch) setBranch(nextBranch);
+    if (payload?.otpToken) setOtpToken(String(payload.otpToken));
     setActiveRoute('Dashboard');
   };
 
@@ -90,13 +92,21 @@ export default function App() {
           />
         );
       case 'BookRooms':
-        return <BookRoomsScreen theme={theme} clientCode={clientCode} />;
+        return (
+          <BookRoomsScreen
+            theme={theme}
+            branch={branch}
+            mobile={userMobile}
+            clientCode={clientCode}
+          />
+        );
       case 'History':
         return (
           <HistoryScreen
             theme={theme}
             branch={branch}
             mobile={userMobile}
+            clientCode={clientCode}
             localOrders={recentOrders}
             onReorder={handleReorder}
           />
@@ -121,10 +131,14 @@ export default function App() {
       onNavigate={setActiveRoute}
       onLogout={() => {
         setCurrentUser(null);
+        setOtpToken('');
         setRecentOrders([]);
       }}
       theme={theme}
       onToggleTheme={toggleTheme}
+      user={customerName || currentUser}
+      mobile={userMobile}
+      clientCode={clientCode}
     >
       {renderScreen()}
     </AppLayout>

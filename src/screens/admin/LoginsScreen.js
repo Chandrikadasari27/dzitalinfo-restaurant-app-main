@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { spacing } from '../../theme/theme';
+import { getClientCode, setClientCode } from '../../config/apiConfig';
 import {
   checkMobile,
   registerCustomer,
@@ -17,6 +18,7 @@ import {
 
 export default function LoginScreen({ onLogin, theme }) {
   const [mode, setMode] = useState('login'); // 'login' | 'register'
+  const [clientCode, setClientCodeInput] = useState(() => getClientCode() || '');
   const [mobile, setMobile] = useState('');
   const [fullName, setFullName] = useState('');
   const [loading, setLoading] = useState(false);
@@ -24,8 +26,14 @@ export default function LoginScreen({ onLogin, theme }) {
   const [info, setInfo] = useState('');
 
   const handleSubmit = async () => {
+    const cleanClient = clientCode.trim();
     const cleanMobile = normalizeMobile(mobile);
     const cleanName = fullName.trim();
+
+    if (!cleanClient) {
+      setError('Please enter a Client Code (database name).');
+      return;
+    }
 
     if (cleanMobile.length < 10) {
       setError('Please enter a valid mobile number.');
@@ -42,8 +50,10 @@ export default function LoginScreen({ onLogin, theme }) {
     setLoading(true);
 
     try {
+      setClientCode(cleanClient);
+
       if (mode === 'login') {
-        const result = await checkMobile(cleanMobile);
+        const result = await checkMobile(cleanMobile, cleanClient);
         if (!result.exists) {
           setMode('register');
           setInfo(
@@ -61,10 +71,12 @@ export default function LoginScreen({ onLogin, theme }) {
           username: resolvedName,
           fullName: resolvedName,
           mobile: existing.mobile || cleanMobile,
+          clientCode: cleanClient,
+          branch: existing.branch || '',
           authMode: 'login',
         });
       } else {
-        const created = await registerCustomer(cleanName, cleanMobile);
+        const created = await registerCustomer(cleanName, cleanMobile, cleanClient);
 
         if (!created.success) {
           if (created.status === 409) {
@@ -83,6 +95,8 @@ export default function LoginScreen({ onLogin, theme }) {
           username: resolvedName,
           fullName: resolvedName,
           mobile: user.mobile || cleanMobile,
+          clientCode: cleanClient,
+          branch: user.branch || '',
           authMode: 'register',
         });
       }
@@ -106,8 +120,8 @@ export default function LoginScreen({ onLogin, theme }) {
         </Text>
         <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
           {mode === 'login'
-            ? 'Login with your registered mobile number'
-            : 'Register with your full name and mobile number'}
+            ? 'Login with your client code and registered mobile number'
+            : 'Register with your client code, full name, and mobile number'}
         </Text>
 
         <View style={[styles.tabs, { borderColor: theme.border }]}>
@@ -153,6 +167,24 @@ export default function LoginScreen({ onLogin, theme }) {
             </Text>
           </TouchableOpacity>
         </View>
+
+        <Text style={[styles.label, { color: theme.text }]}>Client Code</Text>
+        <TextInput
+          value={clientCode}
+          onChangeText={setClientCodeInput}
+          autoCapitalize="none"
+          autoCorrect={false}
+          placeholder="e.g. mpdggnaz_mvinnhotel"
+          placeholderTextColor={theme.textSecondary}
+          style={[
+            styles.input,
+            {
+              backgroundColor: theme.surfaceAlt,
+              color: theme.text,
+              borderColor: theme.border,
+            },
+          ]}
+        />
 
         {mode === 'register' && (
           <>

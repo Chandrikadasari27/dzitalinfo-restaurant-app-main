@@ -1,5 +1,7 @@
-import { buildRestUrl } from '../config/apiConfig';
+import { buildRestUrl, getClientCode } from '../config/apiConfig';
 import { checkMobile, registerCustomer } from './authService';
+
+const memoryOrders = new Map();
 
 function extractList(payload) {
   if (Array.isArray(payload)) return payload;
@@ -9,6 +11,52 @@ function extractList(payload) {
   if (Array.isArray(payload?.groups)) return payload.groups;
   if (Array.isArray(payload?.registrations)) return payload.registrations;
   return [];
+}
+
+function ordersStorageKey(clientCode, mobile) {
+  const cleanClient = String(clientCode || getClientCode() || 'default').trim();
+  const cleanMobile = String(mobile || '').replace(/\D/g, '').slice(-10) || 'guest';
+  return `dzital_orders_${cleanClient}_${cleanMobile}`;
+}
+
+export function readLocalOrders(clientCode = '', mobile = '') {
+  const key = ordersStorageKey(clientCode, mobile);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(key);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return memoryOrders.get(key) || [];
+}
+
+export function saveLocalOrder(order, { clientCode = '', mobile = '' } = {}) {
+  const activeClient = String(clientCode || order?.client_code || getClientCode() || '').trim();
+  const cleanMobile = String(mobile || order?.mobile || '').replace(/\D/g, '').slice(-10);
+  const key = ordersStorageKey(activeClient, cleanMobile);
+
+  const existing = readLocalOrders(activeClient, cleanMobile);
+  const orderRef = String(order?.order_ref || order?.orderRef || order?.id || '');
+  const deduped = orderRef
+    ? existing.filter(
+        (o) => String(o?.order_ref || o?.orderRef || o?.id || '') !== orderRef
+      )
+    : existing;
+
+  const updated = [order, ...deduped];
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(key, JSON.stringify(updated));
+      return updated;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  memoryOrders.set(key, updated);
+  return updated;
 }
 
 async function fetchJsonPayload(params, options = {}) {
@@ -46,14 +94,16 @@ async function fetchJsonArray(params) {
   return extractList(parsed);
 }
 
-export async function lookupRegistrationByMobile(mobile) {
-  const result = await checkMobile(mobile);
+export async function lookupRegistrationByMobile(mobile, clientCode = '') {
+  const activeClient = String(clientCode || getClientCode() || '').trim();
+  const result = await checkMobile(mobile, activeClient);
   return result.exists ? result.user || { mobile } : null;
 }
 
-export async function registerUser({ fullName, mobile }) {
+export async function registerUser({ fullName, mobile, clientCode = '' }) {
   const cleanName = String(fullName || '').trim();
-  const created = await registerCustomer(cleanName, mobile);
+  const activeClient = String(clientCode || getClientCode() || '').trim();
+  const created = await registerCustomer(cleanName, mobile, activeClient);
 
   if (!created.success) {
     const err = new Error(created.message || 'Registration failed');
@@ -69,13 +119,17 @@ export async function registerUser({ fullName, mobile }) {
   };
 }
 
-export async function getCategories({ branch = '' } = {}) {
+export async function getCategories({ branch = '', clientCode = '' } = {}) {
+  const activeClient = String(clientCode || getClientCode() || '').trim();
+  const baseParams = activeClient ? { client_code: activeClient } : {};
+
   try {
     const rows = await fetchJsonArray({
       transac: 'get',
       table: 'groups',
       condition: branch ? 'get_active_groups' : '',
       branch,
+      ...baseParams,
     });
 
     return rows
@@ -91,6 +145,7 @@ export async function getCategories({ branch = '' } = {}) {
       const fallbackRows = await fetchJsonArray({
         transac: 'get',
         table: 'groups',
+        ...baseParams,
       });
       return fallbackRows
         .map((entry) => {
@@ -105,13 +160,17 @@ export async function getCategories({ branch = '' } = {}) {
   }
 }
 
-export async function getMenuItems({ branch = '' } = {}) {
+export async function getMenuItems({ branch = '', clientCode = '' } = {}) {
+  const activeClient = String(clientCode || getClientCode() || '').trim();
+  const baseParams = activeClient ? { client_code: activeClient } : {};
+
   try {
     const rows = await fetchJsonArray({
       transac: 'get',
       table: 'items',
       condition: branch ? 'get_active_items' : '',
       branch,
+      ...baseParams,
     });
     return normalizeItems(rows);
   } catch (err) {
@@ -119,6 +178,7 @@ export async function getMenuItems({ branch = '' } = {}) {
       const fallbackRows = await fetchJsonArray({
         transac: 'get',
         table: 'items',
+        ...baseParams,
       });
       return normalizeItems(fallbackRows);
     }
@@ -126,17 +186,17 @@ export async function getMenuItems({ branch = '' } = {}) {
   }
 }
 
-
 export async function getActiveTables({ branch = '', clientCode = '' } = {}) {
   if (!branch) return [];
 
+  const activeClient = String(clientCode || getClientCode() || '').trim();
   const params = {
     transac: 'get',
     table: 'get_active_table',
     condition: 'get_status_active_tables',
     branch,
   };
-  if (clientCode) params.client_code = String(clientCode).trim();
+  if (activeClient) params.client_code = activeClient;
 
   const rows = await fetchJsonArray(params);
   return rows
@@ -163,6 +223,41 @@ function normalizeItems(rows) {
   }));
 }
 
+export async function getOrderHistory({
+  branch = '',
+  mobile = '',
+  clientCode = '',
+} = {}) {
+  const activeClient = String(clientCode || getClientCode() || '').trim();
+  const cleanMobile = String(mobile || '').replace(/\D/g, '').slice(-10);
+  const localCache = readLocalOrders(activeClient, cleanMobile);
+
+  try {
+    const rows = await fetchJsonArray({
+      transac: 'get',
+      table: 'kot_orders',
+      ...(branch ? { branch } : {}),
+      ...(cleanMobile ? { mobile: cleanMobile } : {}),
+      ...(activeClient ? { client_code: activeClient } : {}),
+    });
+
+    if (!rows.length) {
+      return localCache;
+    }
+
+    return rows.map((row, idx) => ({
+      ...row,
+      id: String(row?.id ?? row?.order_ref ?? idx),
+      order_ref: String(row?.order_ref ?? row?.id ?? `ORD-${idx + 1}`),
+      status: row?.status ?? row?.order_status ?? 'Pending',
+      created_at: row?.created_at ?? row?.date ?? row?.order_date ?? '',
+      items: Array.isArray(row?.items) ? row.items : [],
+    }));
+  } catch {
+    return localCache;
+  }
+}
+
 export async function submitOrder({
   branch = '',
   username = 'staff1',
@@ -179,7 +274,7 @@ export async function submitOrder({
   const orderRef = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}${Math.floor(10 + Math.random() * 90)}`;
   const cleanMobile = String(mobile || '').replace(/\D/g, '');
   const cleanName = String(customerName || '').trim();
-  const cleanClientCode = String(clientCode || '').trim();
+  const cleanClientCode = String(clientCode || getClientCode() || '').trim();
 
   const queryParams = {
     transac: 'insert_kot',
@@ -191,7 +286,7 @@ export async function submitOrder({
   if (cleanMobile) queryParams.mobile = cleanMobile;
   if (cleanName) queryParams.customer_name = cleanName;
   if (cleanClientCode) queryParams.client_code = cleanClientCode;
-  // Intentionally omit self_order & otp_token for already-logged-in app users
+  if (selfOrder) queryParams.self_order = '1';
 
   const url = buildRestUrl(queryParams);
 
@@ -204,6 +299,7 @@ export async function submitOrder({
     remark_prod: item.remark_prod || item.remark || '',
     branch: item.branch || branch,
     service_type_name: item.service_type_name || serviceTypeName,
+    ...(cleanClientCode ? { client_code: cleanClientCode } : {}),
     ...(cleanMobile ? { mobile: cleanMobile } : {}),
     ...(cleanName ? { customer_name: cleanName } : {}),
   }));
@@ -225,5 +321,23 @@ export async function submitOrder({
     throw new Error(result?.message || `Order failed (${result.status})`);
   }
 
-  return { ...result, orderRef };
+  const localRecord = {
+    id: orderRef,
+    order_ref: orderRef,
+    status: 'Pending',
+    created_at: now.toISOString(),
+    table_name: tableName,
+    branch,
+    client_code: cleanClientCode,
+    mobile: cleanMobile,
+    customer_name: cleanName,
+    items: payload,
+    total: payload.reduce(
+      (sum, item) => sum + Number(item.item_qty || 1) * Number(item.item_price || 0),
+      0
+    ),
+  };
+  saveLocalOrder(localRecord, { clientCode: cleanClientCode, mobile: cleanMobile });
+
+  return { ...result, orderRef, localRecord };
 }
