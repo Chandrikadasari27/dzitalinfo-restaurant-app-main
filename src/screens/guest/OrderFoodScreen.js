@@ -208,16 +208,18 @@ export default function OrderFoodScreen({
   return (
     <View style={styles.wrapper}>
       <ScrollView contentContainerStyle={styles.container}>
-        <TextInput
-          value={search}
-          onChangeText={setSearch}
-          placeholder="🔍 Search dishes, drinks..."
-          placeholderTextColor={theme.textSecondary}
-          style={[
-            styles.searchInput,
-            { backgroundColor: theme.surface, color: theme.text, borderColor: theme.border },
-          ]}
-        />
+        {statusMessage ? (
+          <View
+            style={[
+              styles.successBox,
+              { backgroundColor: theme.surface, borderColor: theme.primary },
+            ]}
+          >
+            <Text style={[styles.statusText, { color: theme.text, marginBottom: 0 }]}>
+              ✅ {statusMessage}
+            </Text>
+          </View>
+        ) : null}
 
         {!selectedTable ? (
           <View style={{ marginBottom: spacing.md }}>
@@ -258,6 +260,8 @@ export default function OrderFoodScreen({
                     onPress={() => {
                       setSelectedTable(tbl);
                       setTableOrRoom(tbl.name);
+                      setSelectedCategory('All');
+                      setSearch('');
                       setServiceMode(
                         /room/i.test(tbl.service_type_name) ? 'room' : 'table'
                       );
@@ -286,129 +290,129 @@ export default function OrderFoodScreen({
             )}
           </View>
         ) : (
-          <TouchableOpacity
-            onPress={() => {
-              setSelectedTable(null);
-              setCart([]);
-            }}
-            style={[
-              styles.deliveryInfo,
-              { backgroundColor: theme.surfaceAlt, borderColor: theme.border, borderWidth: 1 },
-            ]}
-          >
-            <Text style={[styles.deliveryLabel, { color: theme.textSecondary }]}>
-              ← Change Table
-            </Text>
-            <Text style={[styles.deliveryTarget, { color: theme.text }]}>
-              {selectedTable.name} ({selectedTable.service_type_name})
-            </Text>
-          </TouchableOpacity>
-        )}
-
-        {/* Category Pills */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.catRow}>
-          {categoryTabs.map((cat) => {
-            const active = selectedCategory === cat;
-            return (
-              <TouchableOpacity
-                key={cat}
-                onPress={() => setSelectedCategory(cat)}
-                style={[
-                  styles.catPill,
-                  {
-                    backgroundColor: active ? theme.primary : theme.surface,
-                    borderColor: active ? theme.primary : theme.border,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: active ? theme.primaryText : theme.text,
-                    fontSize: 12,
-                    fontWeight: '600',
-                  }}
-                >
-                  {cat}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-
-        {error ? (
-          <View
-            style={[
-              styles.errorBox,
-              { backgroundColor: theme.surface, borderColor: theme.border },
-            ]}
-          >
-            <Text style={[styles.statusText, { color: '#DC2626', marginBottom: 6 }]}>
-              {error}
-            </Text>
+          <>
             <TouchableOpacity
-              onPress={onRetryLoad}
-              disabled={loading}
-              style={[styles.retryBtn, { backgroundColor: theme.primary }]}
+              onPress={() => {
+                setSelectedTable(null);
+                setCart([]);
+              }}
+              style={[
+                styles.deliveryInfo,
+                { backgroundColor: theme.surfaceAlt, borderColor: theme.border, borderWidth: 1 },
+              ]}
             >
-              <Text style={[styles.retryBtnText, { color: theme.primaryText }]}>
-                {loading ? 'Retrying...' : 'Retry Loading Menu'}
+              <Text style={[styles.deliveryLabel, { color: theme.textSecondary }]}>
+                ← Change Table
+              </Text>
+              <Text style={[styles.deliveryTarget, { color: theme.text }]}>
+                {selectedTable.name} ({selectedTable.service_type_name})
               </Text>
             </TouchableOpacity>
-          </View>
-        ) : null}
 
-        {statusMessage ? (
-          <View
-            style={[
-              styles.successBox,
-              { backgroundColor: theme.surface, borderColor: theme.primary },
-            ]}
-          >
-            <Text style={[styles.statusText, { color: theme.text, marginBottom: 0 }]}>
-              ✅ {statusMessage}
-            </Text>
-          </View>
-        ) : null}
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              placeholder="🔍 Search dishes, drinks..."
+              placeholderTextColor={theme.textSecondary}
+              style={[
+                styles.searchInput,
+                { backgroundColor: theme.surface, color: theme.text, borderColor: theme.border },
+              ]}
+            />
 
-        {loading ? (
-          <ActivityIndicator size="large" color={theme.primary} />
-        ) : filteredItems.length === 0 ? (
-          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-            No dishes available.
-          </Text>
-        ) : (
-          filteredItems.map((item, index) => {
-            const itemName = item.name || item.item_name || 'Dish';
-            const price = Number(item.price ?? item.item_price ?? 0);
-            const prepTime = item.time || item.prep_time || '15–20 min';
-            return (
+            {/* Category Pills */}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.catRow}>
+              {categoryTabs.map((cat) => {
+                const active = selectedCategory === cat;
+                return (
+                  <TouchableOpacity
+                    key={cat}
+                    onPress={() => setSelectedCategory(cat)}
+                    style={[
+                      styles.catPill,
+                      {
+                        backgroundColor: active ? theme.primary : theme.surface,
+                        borderColor: active ? theme.primary : theme.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: active ? theme.primaryText : theme.text,
+                        fontSize: 12,
+                        fontWeight: '600',
+                      }}
+                    >
+                      {cat}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            {error ? (
               <View
-                key={String(item.id ?? item.item_id ?? index)}
                 style={[
-                  styles.foodCard,
+                  styles.errorBox,
                   { backgroundColor: theme.surface, borderColor: theme.border },
                 ]}
               >
-                <View style={styles.foodInfo}>
-                  <Text style={[styles.foodName, { color: theme.text }]}>{itemName}</Text>
-                  <Text style={[styles.foodTime, { color: theme.textSecondary }]}>
-                    🕒 {prepTime}
-                  </Text>
-                  <Text style={[styles.foodPrice, { color: theme.text }]}>
-                    ${price.toFixed(2)}
-                  </Text>
-                </View>
+                <Text style={[styles.statusText, { color: '#DC2626', marginBottom: 6 }]}>
+                  {error}
+                </Text>
                 <TouchableOpacity
-                  onPress={() => addToCart(item)}
-                  style={[styles.addCartBtn, { backgroundColor: theme.primary }]}
+                  onPress={onRetryLoad}
+                  disabled={loading}
+                  style={[styles.retryBtn, { backgroundColor: theme.primary }]}
                 >
-                  <Text style={styles.addCartText}>Add to Cart</Text>
+                  <Text style={[styles.retryBtnText, { color: theme.primaryText }]}>
+                    {loading ? 'Retrying...' : 'Retry Loading Menu'}
+                  </Text>
                 </TouchableOpacity>
               </View>
-            );
-          })
-        )}
-      </ScrollView>
+            ) : null}
+
+            {loading ? (
+              <ActivityIndicator size="large" color={theme.primary} />
+            ) : filteredItems.length === 0 ? (
+              <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+                No dishes available.
+              </Text>
+            ) : (
+              filteredItems.map((item, index) => {
+                const itemName = item.name || item.item_name || 'Dish';
+                const price = Number(item.price ?? item.item_price ?? 0);
+                const prepTime = item.time || item.prep_time || '15–20 min';
+                return (
+                  <View
+                    key={String(item.id ?? item.item_id ?? index)}
+                    style={[
+                      styles.foodCard,
+                      { backgroundColor: theme.surface, borderColor: theme.border },
+                    ]}
+                  >
+                    <View style={styles.foodInfo}>
+                      <Text style={[styles.foodName, { color: theme.text }]}>{itemName}</Text>
+                      <Text style={[styles.foodTime, { color: theme.textSecondary }]}>
+                        🕒 {prepTime}
+                      </Text>
+                      <Text style={[styles.foodPrice, { color: theme.text }]}>
+                        ${price.toFixed(2)}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      onPress={() => addToCart(item)}
+                      style={[styles.addCartBtn, { backgroundColor: theme.primary }]}
+                    >
+                      <Text style={styles.addCartText}>Add to Cart</Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              })
+            )}
+          </>
+      )}
+    </ScrollView>
 
       {/* Bottom Sticky Cart Bar */}
       {cart.length > 0 && (
