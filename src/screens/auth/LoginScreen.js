@@ -11,7 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { spacing } from '../../theme/theme';
+import { spacing } from '../../theme/appStyles';
 import {
   DEFAULT_CLIENT_CODE,
   getClientCode,

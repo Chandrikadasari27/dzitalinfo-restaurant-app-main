@@ -7,7 +7,7 @@ import {
   StyleSheet,
   SafeAreaView,
 } from 'react-native';
-import { spacing } from '../../theme/theme';
+import { spacing } from '../../theme/appStyles';
 
 export default function LoginScreen({ onLogin, theme }) {
   const [username, setUsername] = useState('admin');

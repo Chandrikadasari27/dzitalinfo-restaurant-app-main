@@ -9,7 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { spacing } from '../../theme/theme';
+import { spacing } from '../../theme/appStyles';
 import { useRestaurantOrder } from '../../hooks/useRestaurantOrder';
 
 export default function OrderFoodScreen({

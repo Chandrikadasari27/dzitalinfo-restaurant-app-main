@@ -6,7 +6,7 @@ import {
   TouchableOpacity,
   StyleSheet,
 } from 'react-native';
-import { spacing } from '../../theme/theme';
+import { spacing } from '../../theme/appStyles';
 import { formatINR } from '../../utils/formatCurrency';
 
 const NIGHTS = 3;

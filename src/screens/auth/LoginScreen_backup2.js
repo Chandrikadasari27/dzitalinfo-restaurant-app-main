@@ -8,7 +8,7 @@ import {
   SafeAreaView,
   ActivityIndicator,
 } from 'react-native';
-import { spacing } from '../../theme/theme';
+import { spacing } from '../../theme/appStyles';
 import {
   lookupRegistrationByMobile,
   registerUser,

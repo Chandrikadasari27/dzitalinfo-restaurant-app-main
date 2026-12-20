@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { spacing } from '../theme/theme';
+import { spacing } from '../theme/appStyles';
 
 export default function Header({ title, onToggleSidebar, theme, onToggleTheme }) {
   return (

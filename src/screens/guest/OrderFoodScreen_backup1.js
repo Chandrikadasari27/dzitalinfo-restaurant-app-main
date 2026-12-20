@@ -7,7 +7,7 @@ import {
   ScrollView,
   StyleSheet,
 } from 'react-native';
-import { spacing } from '../../theme/theme';
+import { spacing } from '../../theme/appStyles';
 
 const MENU_ITEMS = [
   { id: '1', name: 'Classic Club Sandwich', time: '15–20 min', price: 14.5, category: 'Fast Food' },

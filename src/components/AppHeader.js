@@ -1,7 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { fonts, radii, spacing } from '../theme/theme';
-import { useAppTheme } from '../theme/ThemeProvider';
+import { fonts, radii, spacing } from '../theme/appStyles';
 
 export default function AppHeader({
   title = 'MVInn Hotel',

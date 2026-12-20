@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { themes } from './src/theme/theme';
+import { themes } from './src/theme/appStyles';
 import { getClientCode, setClientCode } from './src/config/apiConfig';
 import AppLayout from './src/components/AppLayout';
 import LoginScreen from './src/screens/auth/LoginScreen';
