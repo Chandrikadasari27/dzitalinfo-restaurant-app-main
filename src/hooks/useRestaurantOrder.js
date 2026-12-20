@@ -7,6 +7,10 @@ import {
   submitOrder,
 } from '../services/restaurantApi';
 
+function buildTableKey(serviceTypeName = 'Dine In', tableName = '') {
+  return `${String(serviceTypeName || 'Dine In').trim()}::${String(tableName || '').trim()}`;
+}
+
 export function useRestaurantOrder({
   branch = '',
   username = 'staff1',
@@ -23,6 +27,31 @@ export function useRestaurantOrder({
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [occupiedKeys, setOccupiedKeys] = useState({});
+
+  const markTableOccupied = useCallback((tblName, serviceType = 'Dine In') => {
+    const key = buildTableKey(serviceType, tblName);
+    if (!key.endsWith('::')) {
+      setOccupiedKeys((prev) => ({ ...prev, [key]: true }));
+      setTables((prev) =>
+        prev.map((tbl) => {
+          const rowKey = buildTableKey(tbl.service_type_name, tbl.name);
+          return rowKey === key ? { ...tbl, status: 'Occupied' } : tbl;
+        })
+      );
+    }
+  }, []);
+
+  const clearTableOverride = useCallback((tblName, serviceType = 'Dine In') => {
+    const key = buildTableKey(serviceType, tblName);
+    if (key.endsWith('::')) return;
+    setOccupiedKeys((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
 
   const refreshTables = useCallback(async () => {
     setTablesLoading(true);
@@ -50,15 +79,28 @@ export function useRestaurantOrder({
       }
 
       const list = await getActiveTables({ branch: activeBranch, clientCode });
-      setTables(list);
-      return list;
+      const rawList = Array.isArray(list) ? list : [];
+
+      const normalized = rawList.map((tbl) => {
+        const key = buildTableKey(tbl.service_type_name, tbl.name);
+        if (String(tbl.status || '').toLowerCase() === 'occupied') {
+          return tbl;
+        }
+        if (occupiedKeys[key]) {
+          return { ...tbl, status: 'Occupied' };
+        }
+        return tbl;
+      });
+
+      setTables(normalized);
+      return normalized;
     } catch {
       setTables([]);
       return [];
     } finally {
       setTablesLoading(false);
     }
-  }, [branch, clientCode]);
+  }, [branch, clientCode, occupiedKeys]);
 
   useEffect(() => {
     refreshTables();
@@ -120,17 +162,25 @@ export function useRestaurantOrder({
     const targetBranch = String(
       overrides.branch ?? resolvedBranch ?? branch ?? ''
     ).trim();
+    const resolvedTableName = overrides.tableName ?? tableName;
+    const resolvedServiceType = overrides.serviceTypeName ?? 'Dine In';
+    const resolvedPaymentMode = overrides.paymentMode ?? 'COD';
 
-    return submitOrder({
+    const result = await submitOrder({
       branch: targetBranch,
       username,
-      tableName: overrides.tableName ?? tableName,
-      serviceTypeName: overrides.serviceTypeName ?? 'Dine In',
+      tableName: resolvedTableName,
+      serviceTypeName: resolvedServiceType,
       mobile: resolvedMobile,
       customerName: resolvedCustomerName,
       clientCode: resolvedClientCode,
+      paymentMode: resolvedPaymentMode,
       cartItems,
     });
+
+    markTableOccupied(resolvedTableName, resolvedServiceType);
+
+    return result;
   }
 
   return {
@@ -143,5 +193,7 @@ export function useRestaurantOrder({
     loading,
     error,
     handlePlaceOrder,
+    markTableOccupied,
+    clearTableOverride,
   };
 }

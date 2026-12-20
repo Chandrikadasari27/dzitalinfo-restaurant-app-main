@@ -245,7 +245,7 @@ export async function getOrderHistory({
       return localCache;
     }
 
-    return rows.map((row, idx) => ({
+    const remoteNormalized = rows.map((row, idx) => ({
       ...row,
       id: String(row?.id ?? row?.order_ref ?? idx),
       order_ref: String(row?.order_ref ?? row?.id ?? `ORD-${idx + 1}`),
@@ -253,6 +253,13 @@ export async function getOrderHistory({
       created_at: row?.created_at ?? row?.date ?? row?.order_date ?? '',
       items: Array.isArray(row?.items) ? row.items : [],
     }));
+
+    const remoteRefs = new Set(remoteNormalized.map((r) => String(r.order_ref)));
+    const pendingLocalOnly = localCache.filter(
+      (local) => !remoteRefs.has(String(local?.order_ref ?? local?.id ?? ''))
+    );
+
+    return [...pendingLocalOnly, ...remoteNormalized];
   } catch {
     return localCache;
   }
@@ -266,6 +273,7 @@ export async function submitOrder({
   mobile = '',
   customerName = '',
   clientCode = '',
+  paymentMode = 'COD',
   selfOrder = false,
   cartItems = [],
 }) {
@@ -275,12 +283,14 @@ export async function submitOrder({
   const cleanMobile = String(mobile || '').replace(/\D/g, '');
   const cleanName = String(customerName || '').trim();
   const cleanClientCode = String(clientCode || getClientCode() || '').trim();
+  const cleanPaymentMode = String(paymentMode || 'COD').trim().toUpperCase();
 
   const queryParams = {
     transac: 'insert_kot',
     order_ref: orderRef,
     branch,
     username,
+    payment_mode: cleanPaymentMode,
   };
 
   if (cleanMobile) queryParams.mobile = cleanMobile;
@@ -299,6 +309,7 @@ export async function submitOrder({
     remark_prod: item.remark_prod || item.remark || '',
     branch: item.branch || branch,
     service_type_name: item.service_type_name || serviceTypeName,
+    payment_mode: item.payment_mode || cleanPaymentMode,
     ...(cleanClientCode ? { client_code: cleanClientCode } : {}),
     ...(cleanMobile ? { mobile: cleanMobile } : {}),
     ...(cleanName ? { customer_name: cleanName } : {}),
@@ -325,6 +336,7 @@ export async function submitOrder({
     id: orderRef,
     order_ref: orderRef,
     status: 'Pending',
+    payment_mode: cleanPaymentMode,
     created_at: now.toISOString(),
     table_name: tableName,
     branch,
@@ -339,5 +351,5 @@ export async function submitOrder({
   };
   saveLocalOrder(localRecord, { clientCode: cleanClientCode, mobile: cleanMobile });
 
-  return { ...result, orderRef, localRecord };
+  return { ...result, orderRef, paymentMode: cleanPaymentMode, localRecord };
 }

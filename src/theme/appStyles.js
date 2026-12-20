@@ -146,3 +146,80 @@ export const appStyles = StyleSheet.create({
     fontSize: 11,
   },
 });
+
+export function createThemedStyles(theme) {
+  const isDark = theme.mode === 'dark';
+
+  return StyleSheet.create({
+    screen: {
+      ...appStyles.screen,
+      backgroundColor: theme.background,
+    },
+    surfaceCard: {
+      ...appStyles.card,
+      backgroundColor: theme.surface,
+      borderColor: theme.border,
+      shadowColor: theme.shadow,
+      shadowOpacity: isDark ? 0.35 : 0.08,
+      elevation: isDark ? 6 : 3,
+    },
+    surfaceAltCard: {
+      ...appStyles.card,
+      backgroundColor: theme.surfaceAlt,
+      borderColor: theme.border,
+      shadowOpacity: 0,
+      elevation: 0,
+    },
+    input: {
+      ...appStyles.input,
+      backgroundColor: theme.surface,
+      borderColor: theme.border,
+      color: theme.text,
+    },
+    inputFocused: {
+      borderColor: theme.primary,
+      borderWidth: 1.5,
+    },
+    primaryBtn: {
+      ...appStyles.primaryBtn,
+      backgroundColor: theme.primary,
+    },
+    primaryBtnText: {
+      ...appStyles.btnText,
+      color: theme.primaryText,
+    },
+    secondaryBtn: {
+      ...appStyles.secondaryBtn,
+      backgroundColor: theme.secondary,
+    },
+    secondaryBtnText: {
+      ...appStyles.btnText,
+      color: theme.secondaryText,
+    },
+    outlineBtn: {
+      ...appStyles.outlineBtn,
+      borderColor: theme.border,
+      backgroundColor: 'transparent',
+    },
+    outlineBtnText: {
+      ...appStyles.btnText,
+      color: theme.text,
+    },
+    badgeSuccess: {
+      ...appStyles.badge,
+      backgroundColor: theme.badgeSuccessBg,
+    },
+    badgeSuccessText: {
+      ...appStyles.badgeText,
+      color: theme.badgeSuccessText,
+    },
+    badgeInfo: {
+      ...appStyles.badge,
+      backgroundColor: theme.badgeInfoBg,
+    },
+    badgeInfoText: {
+      ...appStyles.badgeText,
+      color: theme.badgeInfoText,
+    },
+  });
+}

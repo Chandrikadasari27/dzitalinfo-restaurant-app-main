@@ -3,21 +3,52 @@ import {
   View,
   Text,
   TouchableOpacity,
+  ScrollView,
   StyleSheet,
-  SafeAreaView,
-  Modal,
-  Pressable,
   useWindowDimensions,
+  Platform,
 } from 'react-native';
-import { spacing } from '../theme/theme';
 
-const NAV_ITEMS = [
-  { key: 'Dashboard', label: 'Dashboard', badge: 'Hub' },
-  { key: 'OrderFood', label: 'Order Food & Dining', badge: 'POS' },
-  { key: 'BookRooms', label: 'Book a Room', badge: 'Hotel' },
-  { key: 'History', label: 'History & Activity', badge: 'Logs' },
-  { key: 'Logins', label: 'Master • Logins', badge: 'Admin' },
+let LucideIcons = null;
+try {
+  LucideIcons = require('lucide-react-native');
+} catch (_) {
+  LucideIcons = null;
+}
+
+const SIDEBAR_ITEMS = [
+  { route: 'Dashboard', label: 'Dashboard', tag: 'Hub', iconName: 'Home', fallback: '⌂' },
+  { route: 'OrderFood', label: 'Order Food & Dining', tag: 'POS', iconName: 'Utensils', fallback: '🍽' },
+  { route: 'BookRooms', label: 'Book a Room', tag: 'Hotel', iconName: 'BedDouble', fallback: '🛏' },
+  { route: 'History', label: 'History & Activity', tag: 'Logs', iconName: 'ReceiptText', fallback: '🧾' },
+  { route: 'Logins', label: 'Master • Logins', tag: 'Admin', iconName: 'UserRound', fallback: '👤' },
 ];
+
+const BOTTOM_ITEMS = [
+  { route: 'Dashboard', label: 'Home', iconName: 'Home', fallback: '⌂' },
+  { route: 'OrderFood', label: 'Order Food', iconName: 'Utensils', fallback: '🍽' },
+  { route: 'BookRooms', label: 'Order Room', iconName: 'BedDouble', fallback: '🛏' },
+  { route: 'History', label: 'History', iconName: 'ReceiptText', fallback: '🧾' },
+];
+
+function OutlineIcon({ name, fallback, color, size = 22 }) {
+  const IconComp = LucideIcons?.[name];
+  if (IconComp) {
+    return <IconComp color={color} size={size} strokeWidth={1.9} />;
+  }
+  return (
+    <Text
+      style={{
+        color,
+        fontSize: size,
+        lineHeight: size + 2,
+        fontWeight: '400',
+      }}
+    >
+      {fallback}
+    </Text>
+  );
+}
 
 export default function AppLayout({
   title = 'Dashboard',
@@ -25,330 +56,332 @@ export default function AppLayout({
   onNavigate,
   onLogout,
   theme,
+  themeMode = 'light',
   onToggleTheme,
-  user = '',
+  user = 'Guest',
   mobile = '',
   clientCode = '',
   children,
 }) {
   const { width } = useWindowDimensions();
-  const isDesktop = width >= 900;
+  const isMobile = width < 768;
+  const [sidebarOpen, setSidebarOpen] = useState(!isMobile);
 
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
+  const isDark =
+    themeMode === 'dark' ||
+    String(theme?.background || '').toLowerCase() === '#0f172a' ||
+    String(theme?.background || '').toLowerCase() === '#111827';
 
-  const handleSelectRoute = (route) => {
-    setDrawerOpen(false);
+  const bg = theme?.background || (isDark ? '#0f172a' : '#fffaf5');
+  const surface = theme?.surface || (isDark ? '#111827' : '#ffffff');
+  const border = theme?.border || (isDark ? '#1f2937' : '#e5e7eb');
+  const text = theme?.text || (isDark ? '#f9fafb' : '#111827');
+  const textSecondary = theme?.textSecondary || (isDark ? '#9ca3af' : '#6b7280');
+  const primary = theme?.primary || '#ea580c';
+
+  const inactiveBottomIconColor = isDark ? '#ffffff' : '#374151';
+  const activeBottomIconColor = primary;
+
+  const initial = String(user || 'C').trim().charAt(0).toUpperCase() || 'C';
+  const positionMode = Platform.OS === 'web' ? 'fixed' : 'absolute';
+
+  const go = (route) => {
     onNavigate?.(route);
+    if (isMobile) setSidebarOpen(false);
   };
-
-  const handleLogout = () => {
-    setDrawerOpen(false);
-    setProfileOpen(false);
-    onLogout?.();
-  };
-
-  const renderSidebarContent = () => (
-    <View style={[styles.sidebar, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-      <View style={styles.brandBox}>
-        <Text style={[styles.brandTitle, { color: theme.text }]}>Dzitalinfo</Text>
-        <Text style={[styles.brandSub, { color: theme.textSecondary }]}>
-          Restaurant & Hotel
-        </Text>
-        {clientCode ? (
-          <View style={[styles.codePill, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
-            <Text style={[styles.codeText, { color: theme.textSecondary }]} numberOfLines={1}>
-              DB: {clientCode}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-
-      <View style={styles.navList}>
-        {NAV_ITEMS.map((item) => {
-          const active = activeRoute === item.key;
-          return (
-            <TouchableOpacity
-              key={item.key}
-              onPress={() => handleSelectRoute(item.key)}
-              style={[
-                styles.navItem,
-                active && { backgroundColor: theme.primary },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.navLabel,
-                  { color: active ? theme.primaryText : theme.text },
-                ]}
-              >
-                {item.label}
-              </Text>
-              <Text
-                style={[
-                  styles.navBadge,
-                  {
-                    color: active ? theme.primaryText : theme.textSecondary,
-                    opacity: active ? 0.9 : 0.75,
-                  },
-                ]}
-              >
-                {item.badge}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      <View style={[styles.sidebarFooter, { borderColor: theme.border }]}>
-        <TouchableOpacity
-          onPress={onToggleTheme}
-          style={[styles.footerBtn, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
-        >
-          <Text style={[styles.footerBtnText, { color: theme.text }]}>
-            Toggle Light/Dark
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          onPress={handleLogout}
-          style={[styles.sidebarLogoutBtn, { backgroundColor: '#DC2626' }]}
-        >
-          <Text style={styles.logoutText}>Logout</Text>
-        </TouchableOpacity>
-      </View>
-    </View>
-  );
 
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: theme.background }]}>
-      <View style={styles.bodyRow}>
-        {isDesktop && renderSidebarContent()}
+    <View style={[styles.root, { backgroundColor: bg }]}>
+      {sidebarOpen && isMobile && (
+        <TouchableOpacity
+          activeOpacity={1}
+          onPress={() => setSidebarOpen(false)}
+          accessibilityLabel="Close sidebar backdrop"
+          style={[styles.backdrop, { position: positionMode }]}
+        />
+      )}
 
-        <View style={styles.mainCol}>
-          {/* Top Header */}
-          <View style={[styles.header, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <View style={styles.headerLeft}>
-              {!isDesktop && (
-                <TouchableOpacity
-                  onPress={() => setDrawerOpen(true)}
-                  style={[styles.iconBtn, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
-                >
-                  <Text style={[styles.iconBtnText, { color: theme.text }]}>☰</Text>
-                </TouchableOpacity>
-              )}
-              <View>
-                <Text style={[styles.headerTitle, { color: theme.text }]}>{title}</Text>
-                {clientCode ? (
-                  <Text style={[styles.headerMeta, { color: theme.textSecondary }]}>
-                    {clientCode}
+      {sidebarOpen && (
+        <View
+          style={[
+            styles.sidebar,
+            {
+              backgroundColor: surface,
+              borderRightColor: border,
+              zIndex: 60,
+            },
+            isMobile && [styles.sidebarOverlay, { position: positionMode }],
+          ]}
+        >
+          <ScrollView
+            contentContainerStyle={styles.sidebarScroll}
+            showsVerticalScrollIndicator={false}
+          >
+            <View>
+              <View style={styles.brandRow}>
+                <View>
+                  <Text style={[styles.brandTitle, { color: text }]}>Dzitalinfo</Text>
+                  <Text style={[styles.brandSub, { color: textSecondary }]}>
+                    Restaurant &amp; Hotel
                   </Text>
-                ) : null}
+                </View>
+
+                <TouchableOpacity
+                  onPress={() => setSidebarOpen(false)}
+                  accessibilityLabel="Close sidebar"
+                  style={[styles.smallBtn, { borderColor: border, backgroundColor: bg }]}
+                >
+                  <OutlineIcon name="Menu" fallback="☰" color={text} size={18} />
+                </TouchableOpacity>
+              </View>
+
+              {!!clientCode && (
+                <View style={[styles.dbBox, { borderColor: border }]}>
+                  <Text style={[styles.dbText, { color: textSecondary }]}>
+                    DB: {clientCode}
+                  </Text>
+                </View>
+              )}
+
+              <View style={styles.navList}>
+                {SIDEBAR_ITEMS.map((item) => {
+                  const active = activeRoute === item.route;
+                  const itemColor = active ? '#ffffff' : text;
+                  return (
+                    <TouchableOpacity
+                      key={item.route}
+                      onPress={() => go(item.route)}
+                      style={[
+                        styles.navItem,
+                        { backgroundColor: active ? primary : 'transparent' },
+                      ]}
+                    >
+                      <View style={styles.navLeft}>
+                        <OutlineIcon
+                          name={item.iconName}
+                          fallback={item.fallback}
+                          color={active ? '#ffffff' : primary}
+                          size={18}
+                        />
+                        <Text style={[styles.navLabel, { color: itemColor }]}>
+                          {item.label}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.navTag,
+                          { color: active ? '#ffedd5' : textSecondary },
+                        ]}
+                      >
+                        {item.tag}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             </View>
 
-            <View style={styles.headerRight}>
-              <TouchableOpacity
-                onPress={onToggleTheme}
-                style={[styles.chipBtn, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
-              >
-                <Text style={[styles.chipText, { color: theme.text }]}>Theme</Text>
-              </TouchableOpacity>
+            <View style={styles.footerActions}>
+              {!!mobile && (
+                <Text style={[styles.mobileMeta, { color: textSecondary }]}>{mobile}</Text>
+              )}
+              {onToggleTheme && (
+                <TouchableOpacity
+                  onPress={onToggleTheme}
+                  style={[styles.actionBtn, { borderColor: border }]}
+                >
+                  <Text style={[styles.actionText, { color: text }]}>Toggle Light/Dark</Text>
+                </TouchableOpacity>
+              )}
+              {onLogout && (
+                <TouchableOpacity
+                  onPress={onLogout}
+                  style={[
+                    styles.actionBtn,
+                    { backgroundColor: '#dc2626', borderColor: '#dc2626' },
+                  ]}
+                >
+                  <Text style={[styles.actionText, { color: '#ffffff' }]}>Logout</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </ScrollView>
+        </View>
+      )}
 
+      <View style={styles.mainColumn}>
+        <View
+          style={[styles.header, { backgroundColor: surface, borderBottomColor: border }]}
+        >
+          <View style={styles.headerLeft}>
+            {!sidebarOpen && (
               <TouchableOpacity
-                onPress={() => setProfileOpen(true)}
-                style={[styles.profileBtn, { backgroundColor: theme.primary }]}
+                onPress={() => setSidebarOpen(true)}
+                accessibilityLabel="Open sidebar"
+                style={[styles.smallBtn, { borderColor: border, backgroundColor: bg }]}
               >
-                <Text style={[styles.profileBtnText, { color: theme.primaryText }]}>
-                  {(user || 'Guest').slice(0, 1).toUpperCase()}
-                </Text>
+                <OutlineIcon name="Menu" fallback="☰" color={text} size={18} />
               </TouchableOpacity>
+            )}
+            <View>
+              <Text style={[styles.headerTitle, { color: text }]}>{title}</Text>
+              {!!clientCode && (
+                <Text style={[styles.headerSub, { color: textSecondary }]}>
+                  {clientCode}
+                </Text>
+              )}
             </View>
           </View>
 
-          {/* Active Screen */}
-          <View style={styles.content}>{children}</View>
+          <View style={styles.headerRight}>
+            {onToggleTheme && (
+              <TouchableOpacity
+                onPress={onToggleTheme}
+                style={[styles.smallBtn, { borderColor: border }]}
+              >
+                <Text style={{ color: text, fontSize: 12, fontWeight: '600' }}>Theme</Text>
+              </TouchableOpacity>
+            )}
+            <View style={[styles.avatar, { backgroundColor: '#ffedd5' }]}>
+              <Text style={{ color: primary, fontWeight: '800' }}>{initial}</Text>
+            </View>
+          </View>
+        </View>
+
+        <View style={[styles.content, { paddingBottom: 76 }]}>{children}</View>
+
+        {/* Bottom Icon-Only Navigation Bar */}
+        <View
+          style={[
+            styles.bottomBar,
+            { backgroundColor: surface, borderTopColor: border, position: positionMode },
+          ]}
+        >
+          {BOTTOM_ITEMS.map((item) => {
+            const active = activeRoute === item.route;
+            const iconColor = active ? activeBottomIconColor : inactiveBottomIconColor;
+            return (
+              <TouchableOpacity
+                key={item.route}
+                onPress={() => go(item.route)}
+                accessibilityLabel={item.label}
+                style={[
+                  styles.bottomItem,
+                  active && { borderTopWidth: 2, borderTopColor: primary },
+                ]}
+              >
+                <OutlineIcon
+                  name={item.iconName}
+                  fallback={item.fallback}
+                  color={iconColor}
+                  size={23}
+                />
+              </TouchableOpacity>
+            );
+          })}
         </View>
       </View>
-
-      {/* Mobile Sidebar Drawer */}
-      <Modal
-        visible={!isDesktop && drawerOpen}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setDrawerOpen(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.drawerWrap}>{renderSidebarContent()}</View>
-          <Pressable style={styles.backdropFlex} onPress={() => setDrawerOpen(false)} />
-        </View>
-      </Modal>
-
-      {/* Top-Right Profile / Logout Menu */}
-      <Modal
-        visible={profileOpen}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setProfileOpen(false)}
-      >
-        <Pressable style={styles.menuBackdrop} onPress={() => setProfileOpen(false)}>
-          <View
-            style={[
-              styles.profileCard,
-              { backgroundColor: theme.surface, borderColor: theme.border },
-            ]}
-          >
-            <Text style={[styles.profileName, { color: theme.text }]}>
-              {user || 'Guest'}
-            </Text>
-            {mobile ? (
-              <Text style={[styles.profileDetail, { color: theme.textSecondary }]}>
-                Mobile: {mobile}
-              </Text>
-            ) : null}
-            {clientCode ? (
-              <Text style={[styles.profileDetail, { color: theme.textSecondary }]}>
-                Client Code: {clientCode}
-              </Text>
-            ) : null}
-
-            <View style={[styles.divider, { backgroundColor: theme.border }]} />
-
-            <TouchableOpacity
-              onPress={() => {
-                setProfileOpen(false);
-                handleSelectRoute('History');
-              }}
-              style={styles.menuAction}
-            >
-              <Text style={[styles.menuActionText, { color: theme.text }]}>
-                My Orders & History
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={handleLogout}
-              style={[styles.logoutBtn, { backgroundColor: '#DC2626' }]}
-            >
-              <Text style={styles.logoutText}>Logout</Text>
-            </TouchableOpacity>
-          </View>
-        </Pressable>
-      </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  bodyRow: { flex: 1, flexDirection: 'row' },
+  root: { flex: 1, flexDirection: 'row', minHeight: '100vh' },
+  backdrop: {
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.35)',
+    zIndex: 55,
+  },
   sidebar: {
     width: 248,
     borderRightWidth: 1,
-    padding: spacing.md,
+    height: '100vh',
+  },
+  sidebarScroll: {
+    flexGrow: 1,
+    padding: 16,
+    paddingBottom: 88,
     justifyContent: 'space-between',
   },
-  brandBox: { marginBottom: spacing.md },
-  brandTitle: { fontSize: 20, fontWeight: '800' },
-  brandSub: { fontSize: 12, marginTop: 2 },
-  codePill: {
-    marginTop: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
+  sidebarOverlay: {
+    top: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 60,
   },
-  codeText: { fontSize: 12, fontWeight: '600' },
-  navList: { gap: 6, flex: 1 },
+  brandRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  brandTitle: { fontSize: 18, fontWeight: '800' },
+  brandSub: { fontSize: 12 },
+  dbBox: { marginTop: 12, padding: 8, borderRadius: 8, borderWidth: 1 },
+  dbText: { fontSize: 12 },
+  navList: { marginTop: 16, gap: 6 },
   navItem: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    borderRadius: 10,
-  },
-  navLabel: { fontSize: 14, fontWeight: '700' },
-  navBadge: { fontSize: 11, fontWeight: '600' },
-  sidebarFooter: { borderTopWidth: 1, paddingTop: spacing.sm, gap: 8 },
-  footerBtn: {
     paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: 10,
+  },
+  navLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  navLabel: { fontSize: 14, fontWeight: '600' },
+  navTag: { fontSize: 11 },
+  footerActions: { gap: 8, marginTop: 20 },
+  mobileMeta: { fontSize: 12 },
+  actionBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
     borderWidth: 1,
     alignItems: 'center',
   },
-  footerBtnText: { fontSize: 13, fontWeight: '600' },
-  sidebarLogoutBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  mainCol: { flex: 1 },
+  actionText: { fontSize: 13, fontWeight: '700' },
+  mainColumn: { flex: 1, minWidth: 0, position: 'relative' },
   header: {
-    height: 62,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderBottomWidth: 1,
-    paddingHorizontal: spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  iconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconBtnText: { fontSize: 18, fontWeight: '700' },
-  headerTitle: { fontSize: 17, fontWeight: '800' },
-  headerMeta: { fontSize: 11 },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  chipBtn: {
+  headerTitle: { fontSize: 16, fontWeight: '800' },
+  headerSub: { fontSize: 11 },
+  smallBtn: {
     paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingVertical: 6,
     borderRadius: 8,
     borderWidth: 1,
-  },
-  chipText: { fontSize: 12, fontWeight: '700' },
-  profileBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  profileBtnText: { fontSize: 14, fontWeight: '800' },
-  content: { flex: 1 },
-  modalBackdrop: { flex: 1, flexDirection: 'row', backgroundColor: 'rgba(0,0,0,0.4)' },
-  drawerWrap: { width: 268, height: '100%' },
-  backdropFlex: { flex: 1 },
-  menuBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.35)',
-    alignItems: 'flex-end',
-    paddingTop: 64,
-    paddingRight: spacing.md,
-  },
-  profileCard: {
-    width: 260,
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: spacing.md,
-  },
-  profileName: { fontSize: 16, fontWeight: '800' },
-  profileDetail: { fontSize: 12, marginTop: 4 },
-  divider: { height: 1, marginVertical: spacing.sm },
-  menuAction: { paddingVertical: 8 },
-  menuActionText: { fontSize: 14, fontWeight: '600' },
-  logoutBtn: {
-    marginTop: spacing.xs,
-    paddingVertical: 10,
-    borderRadius: 10,
+  avatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  logoutText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  content: { flex: 1 },
+  bottomBar: {
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 58,
+    borderTopWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    justifyContent: 'space-around',
+    zIndex: 40,
+  },
+  bottomItem: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    flex: 1,
+  },
 });

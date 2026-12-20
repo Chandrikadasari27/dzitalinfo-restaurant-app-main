@@ -1,4 +1,9 @@
 import React, { useMemo, useState } from 'react';
+import {
+  buildThermalReceiptHtml,
+  printReceiptViaIframe,
+  triggerRawBtReceipt,
+} from '../utils/receiptPrint';
 
 function formatCurrency(val) {
   const num = Number(val || 0);
@@ -89,6 +94,9 @@ export default function HistoryOrdersSection({
   branch = '',
   customerName = '',
   customerMobile = '',
+  apiBase = '',
+  branchDetails = null,
+  companyDetails = null,
   onRefresh,
   isRefreshing = false,
 }) {
@@ -249,16 +257,55 @@ export default function HistoryOrdersSection({
     printWin.print();
   }
 
-  function triggerPrint() {
-    if (typeof window !== 'undefined') {
-      window.print();
-    }
+  async function triggerPrint() {
+    if (!invoiceOrder) return;
+    const html = buildThermalReceiptHtml({
+      order: invoiceOrder,
+      apiBase,
+      branchDetails,
+      companyDetails,
+      clientCode,
+      branch,
+      customerName,
+      customerMobile,
+    });
+    await printReceiptViaIframe(html);
   }
 
-  const invoiceItems = invoiceOrder ? getOrderItems(invoiceOrder) : [];
-  const invoiceSubtotal = invoiceOrder ? getOrderTotal(invoiceOrder) : 0;
-  const invoiceTax = Number((invoiceSubtotal * 0.05).toFixed(2));
-  const invoiceGrandTotal = invoiceSubtotal + invoiceTax;
+  function triggerBluetoothPrint() {
+    if (!invoiceOrder) return;
+    triggerRawBtReceipt({
+      order: invoiceOrder,
+      branchDetails,
+      clientCode,
+      branch,
+      customerName,
+      customerMobile,
+    });
+  }
+
+  const invoiceHtml = useMemo(() => {
+    if (!invoiceOrder) return '';
+    return buildThermalReceiptHtml({
+      order: invoiceOrder,
+      apiBase,
+      branchDetails,
+      companyDetails,
+      clientCode,
+      branch,
+      customerName,
+      customerMobile,
+    });
+  }, [
+    invoiceOrder,
+    apiBase,
+    branchDetails,
+    companyDetails,
+    clientCode,
+    branch,
+    customerName,
+    customerMobile,
+  ]);
 
   const cardStyle = {
     background: '#ffffff',
@@ -300,7 +347,7 @@ export default function HistoryOrdersSection({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24 }}>
       {/* Summary Strip */}
       <div
         style={{
@@ -335,7 +382,7 @@ export default function HistoryOrdersSection({
         </div>
       </div>
 
-      {/* Step 5: Pending Receipt Card + Refresh */}
+      {/* Pending Receipt Card + Refresh */}
       <div
         style={{
           background: '#fffaf5',
@@ -430,7 +477,7 @@ export default function HistoryOrdersSection({
         )}
       </div>
 
-      {/* Step 6: Filters + CSV / PDF Exports */}
+      {/* Filters + CSV / PDF Exports */}
       <div style={cardStyle}>
         <div
           style={{
@@ -496,7 +543,7 @@ export default function HistoryOrdersSection({
         )}
       </div>
 
-      {/* Orders List + Step 7 Print Invoice */}
+      {/* Orders List + Print Invoice */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {filteredOrders.length === 0 ? (
           <div style={{ ...cardStyle, color: '#6b7280', fontSize: 14 }}>
@@ -568,13 +615,13 @@ export default function HistoryOrdersSection({
         )}
       </div>
 
-      {/* Invoice Print Modal (opens for Pending, Accepted, or Completed) */}
+      {/* Thermal Invoice Preview Modal */}
       {invoiceOrder && (
         <div
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(17, 24, 39, 0.55)',
+            background: 'rgba(17, 24, 39, 0.6)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -587,14 +634,17 @@ export default function HistoryOrdersSection({
               background: '#ffffff',
               color: '#111827',
               borderRadius: 14,
-              padding: 24,
+              padding: 18,
               width: '100%',
-              maxWidth: 480,
-              boxShadow: '0 20px 40px rgba(0, 0, 0, 0.2)',
+              maxWidth: 380,
+              maxHeight: '92dvh',
+              display: 'flex',
+              flexDirection: 'column',
+              boxShadow: '0 20px 40px rgba(0, 0, 0, 0.25)',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ margin: 0, color: '#ea580c' }}>Invoice</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <h3 style={{ margin: 0, color: '#ea580c', fontSize: 16 }}>Thermal Invoice Preview</h3>
               <span
                 style={{
                   ...statusBadgeStyle(normalizeStatus(invoiceOrder)),
@@ -608,109 +658,33 @@ export default function HistoryOrdersSection({
               </span>
             </div>
 
-            <div style={{ fontSize: 13, color: '#4b5563', margin: '12px 0' }}>
-              <div>
-                Order Ref:{' '}
-                <strong>
-                  {invoiceOrder.order_ref || invoiceOrder.orderRef || invoiceOrder.id || 'N/A'}
-                </strong>
-              </div>
-              <div>
-                Date:{' '}
-                {parseOrderDate(invoiceOrder)?.toLocaleString('en-IN') ||
-                  invoiceOrder.created_at ||
-                  'N/A'}
-              </div>
-              <div>Client Code: {invoiceOrder.client_code || clientCode}</div>
-              {branch && <div>Branch: {branch}</div>}
-              {(customerName || customerMobile) && (
-                <div>
-                  Guest: {customerName || 'Guest'}{' '}
-                  {customerMobile ? `(${customerMobile})` : ''}
-                </div>
-              )}
-            </div>
-
-            <table
+            <iframe
+              title="Thermal Receipt Preview"
+              srcDoc={invoiceHtml}
               style={{
                 width: '100%',
-                borderCollapse: 'collapse',
-                fontSize: 13,
-                marginBottom: 12,
+                minHeight: 380,
+                flex: '1 1 auto',
+                border: '1px dashed #cbd5e1',
+                borderRadius: 8,
+                background: '#fafafa',
               }}
-            >
-              <thead>
-                <tr>
-                  <th style={{ textAlign: 'left', borderBottom: '1px solid #e5e7eb', padding: 6 }}>
-                    Item
-                  </th>
-                  <th style={{ textAlign: 'center', borderBottom: '1px solid #e5e7eb', padding: 6 }}>
-                    Qty
-                  </th>
-                  <th style={{ textAlign: 'right', borderBottom: '1px solid #e5e7eb', padding: 6 }}>
-                    Amount
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {invoiceItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={3} style={{ padding: 10, color: '#6b7280' }}>
-                      Order summary item details not returned by backend.
-                    </td>
-                  </tr>
-                ) : (
-                  invoiceItems.map((item, idx) => {
-                    const qty = Number(item.item_qty ?? item.qty ?? 1);
-                    const price = Number(item.item_price ?? item.price ?? 0);
-                    return (
-                      <tr key={idx}>
-                        <td style={{ padding: 6 }}>{item.item_name || item.name || 'Item'}</td>
-                        <td style={{ textAlign: 'center', padding: 6 }}>{qty}</td>
-                        <td style={{ textAlign: 'right', padding: 6 }}>
-                          {formatCurrency(qty * price)}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-
-            <div style={{ fontSize: 13, borderTop: '1px solid #e5e7eb', paddingTop: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span>Subtotal</span>
-                <span>{formatCurrency(invoiceSubtotal)}</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}>
-                <span>Tax (5%)</span>
-                <span>{formatCurrency(invoiceTax)}</span>
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  fontWeight: 700,
-                  fontSize: 15,
-                  color: '#111827',
-                  marginTop: 8,
-                }}
-              >
-                <span>Grand Total</span>
-                <span>{formatCurrency(invoiceGrandTotal)}</span>
-              </div>
-            </div>
+            />
 
             <div
               style={{
                 display: 'flex',
+                flexWrap: 'wrap',
                 justifyContent: 'flex-end',
                 gap: 8,
-                marginTop: 18,
+                marginTop: 14,
               }}
             >
               <button type="button" onClick={() => setInvoiceOrder(null)} style={secondaryBtnStyle}>
                 Close
+              </button>
+              <button type="button" onClick={triggerBluetoothPrint} style={secondaryBtnStyle}>
+                📶 RawBT
               </button>
               <button type="button" onClick={triggerPrint} style={primaryBtnStyle}>
                 Print Invoice

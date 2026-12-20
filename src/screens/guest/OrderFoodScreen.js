@@ -13,6 +13,11 @@ import {
 import { spacing } from '../../theme/theme';
 import { useRestaurantOrder } from '../../hooks/useRestaurantOrder';
 
+const PAYMENT_MODES = [
+  { key: 'COD', label: 'Cash on Delivery' },
+  { key: 'POD', label: 'Pay on Delivery' },
+];
+
 export default function OrderFoodScreen({
   theme,
   branch = '',
@@ -52,6 +57,7 @@ export default function OrderFoodScreen({
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState([]);
   const [cartVisible, setCartVisible] = useState(false);
+  const [paymentMode, setPaymentMode] = useState('COD');
   const [submitting, setSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [checkoutError, setCheckoutError] = useState('');
@@ -59,6 +65,22 @@ export default function OrderFoodScreen({
   useEffect(() => {
     setTableOrRoom(defaultTable);
   }, [defaultTable]);
+
+  const activeServiceTypeName =
+    selectedTable?.service_type_name ||
+    (serviceMode === 'room' ? 'Room Service' : 'Dine In');
+  const activeTargetName = selectedTable?.name || tableOrRoom.trim() || defaultTable;
+
+  const getItemId = (item) =>
+    String(item.id ?? item.item_id ?? item.name ?? item.item_name);
+
+  const getItemCartKey = (item) => `${getItemId(item)}-${activeServiceTypeName}`;
+
+  const getItemCartQty = (item) => {
+    const key = getItemCartKey(item);
+    const found = cart.find((entry) => entry.cartKey === key);
+    return found ? Number(found.qty || 0) : 0;
+  };
 
   const categoryTabs = useMemo(() => {
     const clean = (categories || []).filter((cat) => cat && cat !== 'All');
@@ -78,21 +100,21 @@ export default function OrderFoodScreen({
   const addToCart = (item) => {
     setStatusMessage('');
     setCheckoutError('');
-    const id = String(item.id ?? item.item_id ?? item.name ?? item.item_name);
+    const id = getItemId(item);
+    const cartKey = getItemCartKey(item);
     const price = Number(item.price ?? item.item_price ?? 0);
     const name = item.name || item.item_name || 'Item';
     const category = item.category || item.group || item.group_name || 'General';
-    const serviceTypeName = serviceMode === 'room' ? 'Room Service' : 'Dine In';
-    const targetName = tableOrRoom.trim() || defaultTable;
 
     setCart((prev) => {
-      const idx = prev.findIndex((entry) => entry.cartKey === `${id}-${serviceTypeName}`);
+      const idx = prev.findIndex((entry) => entry.cartKey === cartKey);
       if (idx > -1) {
         const next = [...prev];
         next[idx] = {
           ...next[idx],
-          qty: next[idx].qty + 1,
-          table_name: targetName,
+          qty: Number(next[idx].qty || 0) + 1,
+          table_name: activeTargetName,
+          service_type_name: activeServiceTypeName,
         };
         return next;
       }
@@ -101,14 +123,14 @@ export default function OrderFoodScreen({
         {
           ...item,
           id,
-          cartKey: `${id}-${serviceTypeName}`,
+          cartKey,
           name,
           category,
           price,
           qty: 1,
           remark: '',
-          table_name: targetName,
-          service_type_name: serviceTypeName,
+          table_name: activeTargetName,
+          service_type_name: activeServiceTypeName,
         },
       ];
     });
@@ -148,10 +170,8 @@ export default function OrderFoodScreen({
     setStatusMessage('');
     setCheckoutError('');
 
-    const targetName = selectedTable?.name || tableOrRoom.trim() || defaultTable;
-    const serviceTypeName =
-      selectedTable?.service_type_name ||
-      (serviceMode === 'room' ? 'Room Service' : 'Dine In');
+    const targetName = activeTargetName;
+    const serviceTypeName = activeServiceTypeName;
     const cleanMobile = String(mobile || '').replace(/\D/g, '');
     const cleanName = String(customerName || username || '').trim();
 
@@ -162,6 +182,7 @@ export default function OrderFoodScreen({
       remark_prod: entry.remark_prod ?? entry.remark ?? '',
       mobile: cleanMobile,
       customer_name: cleanName,
+      payment_mode: paymentMode,
     }));
 
     try {
@@ -173,22 +194,26 @@ export default function OrderFoodScreen({
         mobile: cleanMobile,
         customerName: cleanName,
         clientCode,
+        paymentMode,
       });
       setCart([]);
       setCartVisible(false);
       refreshTables();
+      const modeLabel =
+        PAYMENT_MODES.find((m) => m.key === paymentMode)?.label || paymentMode;
       setStatusMessage(
         res?.orderRef
-          ? `Order placed (${res.orderRef}) • ${formatINR(totalAmount)}`
-          : `Order placed (${formatINR(totalAmount)})`
+          ? `Order placed (${res.orderRef}) • ${formatINR(totalAmount)} • ${modeLabel}`
+          : `Order placed (${formatINR(totalAmount)}) • ${modeLabel}`
       );
       onOrderPlaced?.({
         orderRef: res?.orderRef || `ORD-${Date.now()}`,
-        branch,
+        branch: activeBranch,
         mobile: cleanMobile,
         customerName: cleanName,
         tableName: targetName,
         serviceTypeName,
+        paymentMode,
         totalAmount,
         items: enrichedCart,
         status: 'PENDING',
@@ -231,7 +256,12 @@ export default function OrderFoodScreen({
             {tablesLoading ? (
               <ActivityIndicator size="small" color={theme.primary} />
             ) : tables.length === 0 ? (
-              <View style={[styles.errorBox, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+              <View
+                style={[
+                  styles.errorBox,
+                  { backgroundColor: theme.surface, borderColor: theme.border },
+                ]}
+              >
                 <Text style={[styles.statusText, { color: theme.textSecondary, marginBottom: 0 }]}>
                   No online tables found for branch "{resolvedBranch || branch || 'default'}". Using {tableOrRoom || defaultTable}.
                 </Text>
@@ -299,7 +329,11 @@ export default function OrderFoodScreen({
               }}
               style={[
                 styles.deliveryInfo,
-                { backgroundColor: theme.surfaceAlt, borderColor: theme.border, borderWidth: 1 },
+                {
+                  backgroundColor: theme.surfaceAlt,
+                  borderColor: theme.border,
+                  borderWidth: 1,
+                },
               ]}
             >
               <Text style={[styles.deliveryLabel, { color: theme.textSecondary }]}>
@@ -317,7 +351,11 @@ export default function OrderFoodScreen({
               placeholderTextColor={theme.textSecondary}
               style={[
                 styles.searchInput,
-                { backgroundColor: theme.surface, color: theme.text, borderColor: theme.border },
+                {
+                  backgroundColor: theme.surface,
+                  color: theme.text,
+                  borderColor: theme.border,
+                },
               ]}
             />
 
@@ -383,6 +421,9 @@ export default function OrderFoodScreen({
                 const itemName = item.name || item.item_name || 'Dish';
                 const price = Number(item.price ?? item.item_price ?? 0);
                 const prepTime = item.time || item.prep_time || '15–20 min';
+                const qtyInCart = getItemCartQty(item);
+                const cartKey = getItemCartKey(item);
+
                 return (
                   <View
                     key={String(item.id ?? item.item_id ?? index)}
@@ -400,12 +441,52 @@ export default function OrderFoodScreen({
                         {formatINR(price)}
                       </Text>
                     </View>
-                    <TouchableOpacity
-                      onPress={() => addToCart(item)}
-                      style={[styles.addCartBtn, { backgroundColor: theme.primary }]}
-                    >
-                      <Text style={styles.addCartText}>Add to Cart</Text>
-                    </TouchableOpacity>
+
+                    {qtyInCart > 0 ? (
+                      <View style={styles.qtyRow}>
+                        <TouchableOpacity
+                          onPress={() => updateCartQty(cartKey, -1)}
+                          style={[
+                            styles.qtyBtn,
+                            {
+                              borderColor: theme.border,
+                              backgroundColor: theme.surfaceAlt,
+                            },
+                          ]}
+                        >
+                          <Text style={[styles.qtyBtnText, { color: theme.text }]}>−</Text>
+                        </TouchableOpacity>
+                        <Text style={[styles.qtyValue, { color: theme.text }]}>
+                          {qtyInCart}
+                        </Text>
+                        <TouchableOpacity
+                          onPress={() => updateCartQty(cartKey, 1)}
+                          style={[
+                            styles.qtyBtn,
+                            {
+                              borderColor: theme.primary,
+                              backgroundColor: theme.primary,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.qtyBtnText,
+                              { color: theme.primaryText || '#FFFFFF' },
+                            ]}
+                          >
+                            +
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    ) : (
+                      <TouchableOpacity
+                        onPress={() => addToCart(item)}
+                        style={[styles.addCartBtn, { backgroundColor: theme.primary }]}
+                      >
+                        <Text style={styles.addCartText}>Add to Cart</Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
                 );
               })
@@ -458,10 +539,10 @@ export default function OrderFoodScreen({
             <ScrollView style={styles.modalList}>
               <View style={[styles.deliveryInfo, { backgroundColor: theme.surfaceAlt }]}>
                 <Text style={[styles.deliveryLabel, { color: theme.textSecondary }]}>
-                  {serviceMode === 'room' ? 'Room Delivery' : 'Table Service'}
+                  {activeServiceTypeName}
                 </Text>
                 <Text style={[styles.deliveryTarget, { color: theme.text }]}>
-                  {tableOrRoom.trim() || defaultTable}
+                  {activeTargetName}
                 </Text>
               </View>
 
@@ -534,6 +615,39 @@ export default function OrderFoodScreen({
             </ScrollView>
 
             <View style={[styles.modalFooter, { borderTopColor: theme.border }]}>
+              <View style={styles.paymentSection}>
+                <Text style={[styles.paymentLabel, { color: theme.textSecondary }]}>
+                  Payment Mode
+                </Text>
+                <View style={styles.paymentRow}>
+                  {PAYMENT_MODES.map((mode) => {
+                    const selected = paymentMode === mode.key;
+                    return (
+                      <TouchableOpacity
+                        key={mode.key}
+                        onPress={() => setPaymentMode(mode.key)}
+                        style={[
+                          styles.paymentOption,
+                          {
+                            borderColor: selected ? theme.primary : theme.border,
+                            backgroundColor: selected ? theme.primary : theme.surfaceAlt,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.paymentOptionText,
+                            { color: selected ? theme.primaryText || '#FFFFFF' : theme.text },
+                          ]}
+                        >
+                          {mode.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+
               <View style={styles.totalRow}>
                 <Text style={[styles.totalLabel, { color: theme.textSecondary }]}>
                   Total Amount
@@ -734,6 +848,30 @@ const styles = StyleSheet.create({
   modalFooter: {
     padding: spacing.md,
     borderTopWidth: 1,
+  },
+  paymentSection: {
+    marginBottom: 12,
+  },
+  paymentLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 6,
+  },
+  paymentRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  paymentOption: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  paymentOptionText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   totalRow: {
     flexDirection: 'row',

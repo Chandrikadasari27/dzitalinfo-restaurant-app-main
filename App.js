@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { themes } from './src/theme/theme';
-import { appStyles } from './src/theme/appStyles';
 import { getClientCode, setClientCode } from './src/config/apiConfig';
 import AppLayout from './src/components/AppLayout';
 import LoginScreen from './src/screens/auth/LoginScreen';
@@ -8,7 +7,7 @@ import DashboardScreen from './src/screens/admin/DashboardScreen';
 import LoginsScreen from './src/screens/admin/LoginsScreen';
 import OrderFoodScreen from './src/screens/guest/OrderFoodScreen';
 import BookRoomsScreen from './src/screens/guest/BookRoomsScreen';
-import HistoryScreen from './src/screens/guest/HistoryScreen';
+import HistoryScreen from './src/screens/HistoryScreen';
 
 const ROUTE_TITLES = {
   Dashboard: 'Dashboard',
@@ -43,7 +42,9 @@ export default function App() {
     const nextUser = String(payload?.username || '').trim() || 'Admin';
     const nextClient = String(payload?.clientCode || '').trim();
     const nextMobile = String(payload?.mobile || payload?.phone || '').replace(/\D/g, '');
-    const nextName = String(payload?.customerName || payload?.name || payload?.fullName || '').trim();
+    const nextName = String(
+      payload?.customerName || payload?.name || payload?.fullName || ''
+    ).trim();
     const nextBranch = String(payload?.branch || '').trim();
 
     if (nextClient) {
@@ -67,13 +68,15 @@ export default function App() {
     });
   };
 
-  const handleReorder = (orderItem) => {
+  const handleReorder = () => {
     setActiveRoute('OrderFood');
   };
 
   if (!currentUser) {
     return <LoginScreen onLogin={handleLogin} theme={theme} />;
   }
+
+  const displayUser = customerName || currentUser;
 
   const renderScreen = () => {
     switch (activeRoute) {
@@ -85,7 +88,7 @@ export default function App() {
             theme={theme}
             branch={branch}
             username={currentUser}
-            customerName={customerName || currentUser}
+            customerName={displayUser}
             mobile={userMobile}
             clientCode={clientCode}
             onOrderPlaced={handleOrderPlaced}
@@ -103,9 +106,14 @@ export default function App() {
       case 'History':
         return (
           <HistoryScreen
+            user={{
+              name: displayUser,
+              fullName: displayUser,
+              mobile: userMobile,
+            }}
+            selectedBranch={branch}
             theme={theme}
-            branch={branch}
-            mobile={userMobile}
+            themeMode={themeMode}
             clientCode={clientCode}
             localOrders={recentOrders}
             onReorder={handleReorder}
@@ -115,7 +123,7 @@ export default function App() {
       default:
         return (
           <DashboardScreen
-            user={currentUser}
+            user={displayUser}
             clientCode={clientCode}
             onNavigate={setActiveRoute}
             theme={theme}
@@ -135,8 +143,9 @@ export default function App() {
         setRecentOrders([]);
       }}
       theme={theme}
+      themeMode={themeMode}
       onToggleTheme={toggleTheme}
-      user={customerName || currentUser}
+      user={displayUser}
       mobile={userMobile}
       clientCode={clientCode}
     >
