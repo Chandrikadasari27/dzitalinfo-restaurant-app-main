@@ -35,47 +35,23 @@ function getOrderRef(order) {
 }
 
 function normalizeStatus(order) {
-  if (
-    order?.checked_out ||
-    order?.transaction_number ||
-    order?.transactionNumber ||
-    String(order?.kot_status ?? '') === '1'
-  ) {
-    return 'Completed';
-  }
-  const rawStatus = String(
-    order?.status ??
-      order?.order_status ??
-      order?.payment_status ??
-      order?.kot_status ??
-      ''
-  )
-    .trim()
-    .toLowerCase();
+  const kotStatus = String(order?.kot_status ?? '').trim();
+  const cancelApprovalStatus = String(
+    order?.cancel_approval_status ??
+      order?.cancelApprovalStatus ??
+      order?.cancel_status ??
+      '0'
+  ).trim();
 
-  if (
-    ['completed', 'paid', 'settled', 'billed', 'delivered', 'success'].includes(
-      rawStatus
-    )
-  ) {
-    return 'Completed';
-  }
-  if (
-    ['accepted', 'approved', 'confirmed', 'preparing', 'kot'].includes(
-      rawStatus
-    )
-  ) {
-    return 'Accepted';
-  }
-
-  const mode = String(order?.payment_mode ?? order?.paymentMode ?? '')
-    .trim()
-    .toUpperCase();
-  if (['PAID', 'UPI', 'CARD', 'ONLINE', 'NETBANKING'].includes(mode)) {
+  if (kotStatus === '1' && cancelApprovalStatus === '0') {
     return 'Completed';
   }
 
   return 'Pending';
+}
+
+function getDisplayStatusLabel(order) {
+  return normalizeStatus(order) === 'Completed' ? 'Successful' : 'Pending';
 }
 
 function getOrderItems(order) {
@@ -102,6 +78,40 @@ function escapeCsv(val) {
   return str;
 }
 
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function injectStatusIntoReceiptHtml(html, order) {
+  const label = getDisplayStatusLabel(order);
+  const isSuccess = normalizeStatus(order) === 'Completed';
+  const txn =
+    order?.transaction_number ||
+    order?.transactionNumber ||
+    order?.bill_no ||
+    '';
+
+  const badgeBg = isSuccess ? '#ecfdf3' : '#fff7ed';
+  const badgeColor = isSuccess ? '#067647' : '#c2410c';
+  const badgeBorder = isSuccess ? '#abefc6' : '#fed7aa';
+
+  const banner = `
+    <div style="margin:8px 0 10px;padding:6px 8px;border-radius:6px;background:${badgeBg};color:${badgeColor};border:1px solid ${badgeBorder};font-family:monospace,sans-serif;font-size:12px;text-align:center;">
+      <strong>ORDER STATUS: ${escapeHtml(label.toUpperCase())}</strong>
+      ${txn ? `<div style="font-size:10px;margin-top:2px;">Txn: ${escapeHtml(txn)}</div>` : ''}
+    </div>
+  `;
+
+  if (/<body[^>]*>/i.test(html)) {
+    return html.replace(/(<body[^>]*>)/i, `$1${banner}`);
+  }
+  return `${banner}${html}`;
+}
+
 function statusBadgeStyle(status, isDark) {
   if (status === 'Completed') {
     return isDark
@@ -114,19 +124,6 @@ function statusBadgeStyle(status, isDark) {
           background: '#ecfdf3',
           color: '#067647',
           border: '1px solid #abefc6',
-        };
-  }
-  if (status === 'Accepted') {
-    return isDark
-      ? {
-          background: 'rgba(56, 189, 248, 0.16)',
-          color: '#38BDF8',
-          border: '1px solid rgba(56, 189, 248, 0.35)',
-        }
-      : {
-          background: '#eff8ff',
-          color: '#175cd3',
-          border: '1px solid #b2ddff',
         };
   }
   return isDark
@@ -220,10 +217,9 @@ export default function HistoryOrdersSection({
     const pendingCount = orders.filter(
       (o) => normalizeStatus(o) === 'Pending'
     ).length;
-    const settledCount = orders.filter((o) => {
-      const st = normalizeStatus(o);
-      return st === 'Accepted' || st === 'Completed';
-    }).length;
+    const settledCount = orders.filter(
+      (o) => normalizeStatus(o) === 'Completed'
+    ).length;
     const totalSpend = orders.reduce((sum, o) => sum + getOrderTotal(o), 0);
     return { totalCount, pendingCount, settledCount, totalSpend };
   }, [orders]);
@@ -263,6 +259,7 @@ export default function HistoryOrdersSection({
         ref.includes(q) ||
         table.includes(q) ||
         status.toLowerCase().includes(q) ||
+        getDisplayStatusLabel(order).toLowerCase().includes(q) ||
         itemsText.includes(q)
       );
     });
@@ -293,7 +290,7 @@ export default function HistoryOrdersSection({
       return [
         getOrderRef(order),
         dateStr,
-        normalizeStatus(order),
+        getDisplayStatusLabel(order),
         order?.table_name || order?.tableName || '',
         itemsStr,
         getOrderTotal(order).toFixed(2),
@@ -321,7 +318,7 @@ export default function HistoryOrdersSection({
         const d = parseOrderDate(order);
         const dateStr = d ? d.toLocaleString('en-IN') : '-';
         const ref = getOrderRef(order) || '-';
-        const status = normalizeStatus(order);
+        const statusLabel = getDisplayStatusLabel(order);
         const items = getOrderItems(order)
           .map(
             (i) =>
@@ -331,7 +328,7 @@ export default function HistoryOrdersSection({
         return `<tr>
           <td>${ref}</td>
           <td>${dateStr}</td>
-          <td>${status}</td>
+          <td>${statusLabel}</td>
           <td>${items || '-'}</td>
           <td style="text-align:right;">${formatCurrency(getOrderTotal(order))}</td>
         </tr>`;
@@ -380,9 +377,9 @@ export default function HistoryOrdersSection({
     printWin.print();
   }
 
-  async function triggerPrint() {
-    if (!invoiceOrder) return;
-    const html = buildThermalReceiptHtml({
+  const invoiceHtml = useMemo(() => {
+    if (!invoiceOrder) return '';
+    const baseHtml = buildThermalReceiptHtml({
       order: invoiceOrder,
       apiBase,
       branchDetails,
@@ -392,7 +389,21 @@ export default function HistoryOrdersSection({
       customerName,
       customerMobile,
     });
-    await printReceiptViaIframe(html);
+    return injectStatusIntoReceiptHtml(baseHtml, invoiceOrder);
+  }, [
+    invoiceOrder,
+    apiBase,
+    branchDetails,
+    companyDetails,
+    clientCode,
+    branch,
+    customerName,
+    customerMobile,
+  ]);
+
+  async function triggerPrint() {
+    if (!invoiceOrder) return;
+    await printReceiptViaIframe(invoiceHtml);
   }
 
   function triggerBluetoothPrint() {
@@ -406,29 +417,6 @@ export default function HistoryOrdersSection({
       customerMobile,
     });
   }
-
-  const invoiceHtml = useMemo(() => {
-    if (!invoiceOrder) return '';
-    return buildThermalReceiptHtml({
-      order: invoiceOrder,
-      apiBase,
-      branchDetails,
-      companyDetails,
-      clientCode,
-      branch,
-      customerName,
-      customerMobile,
-    });
-  }, [
-    invoiceOrder,
-    apiBase,
-    branchDetails,
-    companyDetails,
-    clientCode,
-    branch,
-    customerName,
-    customerMobile,
-  ]);
 
   const palette = resolvedIsDark
     ? {
@@ -550,7 +538,7 @@ export default function HistoryOrdersSection({
         </div>
         <div style={cardStyle}>
           <div style={{ fontSize: 12, color: palette.textMuted }}>
-            Accepted / Completed
+            Successful
           </div>
           <div
             style={{
@@ -623,7 +611,7 @@ export default function HistoryOrdersSection({
                     fontWeight: 600,
                   }}
                 >
-                  {normalizeStatus(activePending)}
+                  {getDisplayStatusLabel(activePending)}
                 </span>
               </div>
               <div
@@ -751,8 +739,7 @@ export default function HistoryOrdersSection({
             >
               <option value="ALL">All Statuses</option>
               {summary.pendingCount > 0 && <option value="Pending">Pending</option>}
-              <option value="Accepted">Accepted</option>
-              <option value="Completed">Completed</option>
+              <option value="Completed">Successful</option>
             </select>
           </div>
 
@@ -798,6 +785,7 @@ export default function HistoryOrdersSection({
         ) : (
           filteredOrders.map((order, idx) => {
             const status = normalizeStatus(order);
+            const statusLabel = getDisplayStatusLabel(order);
             const ref = getOrderRef(order) || `ORD-${idx + 1}`;
             const dateObj = parseOrderDate(order);
             const items = getOrderItems(order);
@@ -828,7 +816,7 @@ export default function HistoryOrdersSection({
                         fontWeight: 600,
                       }}
                     >
-                      {status}
+                      {statusLabel}
                     </span>
                   </div>
                   <div
@@ -938,7 +926,7 @@ export default function HistoryOrdersSection({
                   fontWeight: 600,
                 }}
               >
-                {normalizeStatus(invoiceOrder)}
+                {getDisplayStatusLabel(invoiceOrder)}
               </span>
             </div>
 

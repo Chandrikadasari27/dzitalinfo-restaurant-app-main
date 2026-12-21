@@ -119,6 +119,92 @@ async function fetchJsonArray(params) {
   return extractList(parsed);
 }
 
+function isKotRowSuccessful(kotStatus, cancelApprovalStatus) {
+  return (
+    String(kotStatus ?? '').trim() === '1' &&
+    String(cancelApprovalStatus ?? '0').trim() === '0'
+  );
+}
+
+function groupKotRowsIntoOrders(rows = []) {
+  const grouped = new Map();
+
+  rows.forEach((row, idx) => {
+    if (!row) return;
+    const ref = String(row?.order_ref ?? row?.orderRef ?? row?.id ?? `ORD-${idx + 1}`).trim();
+    const rowKotStatus = String(row?.kot_status ?? '0').trim();
+    const rowCancelStatus = String(
+      row?.cancel_approval_status ??
+        row?.cancelApprovalStatus ??
+        row?.cancel_status ??
+        '0'
+    ).trim();
+
+    const itemQty = Number(row?.item_qty ?? row?.qty ?? 1) || 1;
+    const itemPrice = Number(row?.item_price ?? row?.price ?? 0) || 0;
+    const lineTotal =
+      row?.total_amount != null
+        ? Number(row.total_amount) || 0
+        : itemQty * itemPrice;
+
+    const itemEntry = {
+      item_name: row?.item_name ?? row?.name ?? 'Item',
+      item_qty: itemQty,
+      item_price: itemPrice,
+      group_name: row?.group_name ?? row?.group ?? '',
+      remark_prod: row?.remark_prod ?? '',
+    };
+
+    if (!grouped.has(ref)) {
+      grouped.set(ref, {
+        id: String(row?.id ?? ref),
+        order_ref: ref,
+        table_name: row?.table_name ?? '',
+        branch: row?.branch ?? '',
+        mobile: row?.mobile ?? '',
+        client_code: row?.client_code ?? '',
+        payment_mode: row?.payment_mode ?? '',
+        transaction_number: row?.transaction_number ?? '',
+        created_at:
+          row?.created_at ??
+          row?.kot_date ??
+          row?.created_date ??
+          row?.order_date ??
+          '',
+        kot_status: rowKotStatus,
+        cancel_approval_status: rowCancelStatus,
+        status: isKotRowSuccessful(rowKotStatus, rowCancelStatus)
+          ? 'Completed'
+          : 'Pending',
+        items: row?.item_name ? [itemEntry] : [],
+        total: lineTotal,
+      });
+      return;
+    }
+
+    const current = grouped.get(ref);
+    const nextKotStatus =
+      String(current.kot_status) === '1' || rowKotStatus === '1' ? '1' : rowKotStatus;
+    const nextCancelStatus =
+      rowCancelStatus !== '0' ? rowCancelStatus : current.cancel_approval_status;
+
+    if (row?.item_name) {
+      current.items.push(itemEntry);
+    }
+    current.total = Number(current.total || 0) + lineTotal;
+    current.kot_status = nextKotStatus;
+    current.cancel_approval_status = nextCancelStatus;
+    current.status = isKotRowSuccessful(nextKotStatus, nextCancelStatus)
+      ? 'Completed'
+      : 'Pending';
+    if (!current.transaction_number && row?.transaction_number) {
+      current.transaction_number = row.transaction_number;
+    }
+  });
+
+  return Array.from(grouped.values());
+}
+
 export async function lookupRegistrationByMobile(mobile, clientCode = '') {
   const activeClient = String(clientCode || getClientCode() || '').trim();
   const result = await checkMobile(mobile, activeClient);
@@ -257,54 +343,92 @@ export async function getOrderHistory({
   const cleanMobile = String(mobile || '').replace(/\D/g, '').slice(-10);
   const localCache = readLocalOrders(activeClient, cleanMobile);
 
+  const query = {
+    ...(branch ? { branch } : {}),
+    ...(cleanMobile ? { mobile: cleanMobile } : {}),
+    ...(activeClient ? { client_code: activeClient } : {}),
+  };
+
+  let rows = [];
+  let isRawKotTable = false;
+
   try {
-    const rows = await fetchJsonArray({
+    rows = await fetchJsonArray({
       transac: 'get',
       table: 'kot_orders',
-      ...(branch ? { branch } : {}),
-      ...(cleanMobile ? { mobile: cleanMobile } : {}),
-      ...(activeClient ? { client_code: activeClient } : {}),
+      ...query,
     });
+  } catch {
+    rows = [];
+  }
 
-    if (!rows.length) {
+  if (!rows.length) {
+    try {
+      rows = await fetchJsonArray({
+        transac: 'get',
+        table: 'kot',
+        ...query,
+      });
+      isRawKotTable = true;
+    } catch {
       return localCache;
     }
+  }
 
-    const remoteNormalized = rows.map((row, idx) => ({
-      ...row,
-      id: String(row?.id ?? row?.order_ref ?? idx),
-      order_ref: String(row?.order_ref ?? row?.id ?? `ORD-${idx + 1}`),
-      status: row?.status ?? row?.order_status ?? '',
-      created_at: row?.created_at ?? row?.date ?? row?.order_date ?? '',
-      items: Array.isArray(row?.items) ? row.items : [],
-    }));
-
-    const remoteByRef = new Map(
-      remoteNormalized.map((r) => [String(r.order_ref), r])
-    );
-
-    const mergedLocal = localCache.map((local) => {
-      const ref = String(local?.order_ref ?? local?.orderRef ?? local?.id ?? '');
-      const remote = remoteByRef.get(ref);
-      if (!remote) return local;
-      return {
-        ...local,
-        ...remote,
-        status: remote.status || local.status || 'Pending',
-      };
-    });
-
-    const localRefs = new Set(
-      mergedLocal.map((l) => String(l?.order_ref ?? l?.orderRef ?? l?.id ?? ''))
-    );
-    const remoteOnly = remoteNormalized
-      .filter((r) => !localRefs.has(String(r.order_ref)))
-      .map((r) => ({ ...r, status: r.status || 'Pending' }));
-
-    return [...mergedLocal, ...remoteOnly];
-  } catch {
+  if (!rows.length) {
     return localCache;
   }
+
+  const remoteNormalized = isRawKotTable
+    ? groupKotRowsIntoOrders(rows)
+    : rows.map((row, idx) => {
+        const kotStatus = String(row?.kot_status ?? '0').trim();
+        const cancelStatus = String(
+          row?.cancel_approval_status ??
+            row?.cancelApprovalStatus ??
+            row?.cancel_status ??
+            '0'
+        ).trim();
+        return {
+          ...row,
+          id: String(row?.id ?? row?.order_ref ?? idx),
+          order_ref: String(row?.order_ref ?? row?.id ?? `ORD-${idx + 1}`),
+          kot_status: kotStatus,
+          cancel_approval_status: cancelStatus,
+          status: isKotRowSuccessful(kotStatus, cancelStatus)
+            ? 'Completed'
+            : 'Pending',
+          created_at: row?.created_at ?? row?.date ?? row?.order_date ?? '',
+          items: Array.isArray(row?.items) ? row.items : [],
+        };
+      });
+
+  const remoteByRef = new Map(
+    remoteNormalized.map((r) => [String(r.order_ref), r])
+  );
+
+  const mergedLocal = localCache.map((local) => {
+    const ref = String(local?.order_ref ?? local?.orderRef ?? local?.id ?? '');
+    const remote = remoteByRef.get(ref);
+    if (!remote) return local;
+    return {
+      ...local,
+      ...remote,
+      kot_status: remote.kot_status ?? local.kot_status ?? '0',
+      cancel_approval_status:
+        remote.cancel_approval_status ?? local.cancel_approval_status ?? '0',
+      status: remote.status || local.status || 'Pending',
+    };
+  });
+
+  const localRefs = new Set(
+    mergedLocal.map((l) => String(l?.order_ref ?? l?.orderRef ?? l?.id ?? ''))
+  );
+  const remoteOnly = remoteNormalized
+    .filter((r) => !localRefs.has(String(r.order_ref)))
+    .map((r) => ({ ...r, status: r.status || 'Pending' }));
+
+  return [...mergedLocal, ...remoteOnly];
 }
 
 export async function submitOrder({
@@ -382,6 +506,8 @@ export async function submitOrder({
   const localRecord = {
     id: orderRef,
     order_ref: orderRef,
+    kot_status: initialStatus === 'Completed' ? '1' : '0',
+    cancel_approval_status: '0',
     status: initialStatus,
     payment_mode: cleanPaymentMode,
     created_at: now.toISOString(),

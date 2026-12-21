@@ -3,6 +3,21 @@ import HistoryOrdersSection from '../components/HistoryOrdersSection';
 import { API_BASE, getClientCode } from '../config/apiConfig';
 import { getOrderHistory, readLocalOrders } from '../services/restaurantApi';
 
+function isOrderSuccessful(order) {
+  const kotStatus = String(order?.kot_status ?? '').trim();
+  const cancelApprovalStatus = String(
+    order?.cancel_approval_status ??
+      order?.cancelApprovalStatus ??
+      order?.cancel_status ??
+      '0'
+  ).trim();
+  return kotStatus === '1' && cancelApprovalStatus === '0';
+}
+
+function getEffectiveStatus(order) {
+  return isOrderSuccessful(order) ? 'Completed' : 'Pending';
+}
+
 function mergeOrders(remoteOrders, localOrders) {
   const byRef = new Map();
 
@@ -11,7 +26,10 @@ function mergeOrders(remoteOrders, localOrders) {
 
   (Array.isArray(remoteOrders) ? remoteOrders : []).forEach((order, idx) => {
     if (!order) return;
-    byRef.set(keyOf(order, idx), order);
+    byRef.set(keyOf(order, idx), {
+      ...order,
+      status: getEffectiveStatus(order),
+    });
   });
 
   (Array.isArray(localOrders) ? localOrders : []).forEach((order, idx) => {
@@ -19,24 +37,33 @@ function mergeOrders(remoteOrders, localOrders) {
     const key = keyOf(order, idx);
     const existing = byRef.get(key);
     if (!existing) {
-      byRef.set(key, order);
+      byRef.set(key, {
+        ...order,
+        status: getEffectiveStatus(order),
+      });
       return;
     }
-    const existingStatus = String(
-      existing?.status || existing?.order_status || ''
-    ).toLowerCase();
-    const localStatus = String(
-      order?.status || order?.order_status || ''
-    ).toLowerCase();
-    const shouldKeepLocalStatus =
-      (!existingStatus || existingStatus === 'pending') &&
-      localStatus &&
-      localStatus !== 'pending';
 
-    byRef.set(key, {
+    const merged = {
       ...existing,
       ...order,
-      status: shouldKeepLocalStatus ? order.status : existing.status || order.status,
+      kot_status:
+        order?.kot_status !== undefined ? order.kot_status : existing?.kot_status,
+      cancel_approval_status:
+        order?.cancel_approval_status !== undefined
+          ? order.cancel_approval_status
+          : existing?.cancel_approval_status,
+    };
+
+    const existingSuccess = isOrderSuccessful(existing);
+    const localSuccess = isOrderSuccessful(order);
+
+    byRef.set(key, {
+      ...merged,
+      kot_status: existingSuccess || localSuccess ? '1' : merged.kot_status,
+      cancel_approval_status:
+        existingSuccess || localSuccess ? '0' : merged.cancel_approval_status,
+      status: existingSuccess || localSuccess ? 'Completed' : 'Pending',
     });
   });
 
@@ -66,17 +93,17 @@ export default function HistoryScreen({
   );
   const [pendingReceipt, setPendingReceipt] = useState(() => {
     const cached = mergeOrders(readLocalOrders(clientCode, mobile), localOrders);
-    return (
-      cached.find(
-        (o) => String(o?.status || 'pending').toLowerCase() === 'pending'
-      ) || null
-    );
+    return cached.find((o) => !isOrderSuccessful(o)) || null;
   });
   const [isRefreshingOrders, setIsRefreshingOrders] = useState(false);
 
   useEffect(() => {
     if (!Array.isArray(localOrders) || localOrders.length === 0) return;
-    setOrders((prev) => mergeOrders(prev, localOrders));
+    setOrders((prev) => {
+      const merged = mergeOrders(prev, localOrders);
+      setPendingReceipt(merged.find((o) => !isOrderSuccessful(o)) || null);
+      return merged;
+    });
   }, [localOrders]);
 
   const handleRefreshOrders = useCallback(async () => {
@@ -91,10 +118,8 @@ export default function HistoryScreen({
       const merged = mergeOrders(fetched, localOrders);
       if (merged.length > 0) {
         setOrders(merged);
-        const firstPending = merged.find(
-          (o) => String(o?.status || 'pending').toLowerCase() === 'pending'
-        );
-        setPendingReceipt(firstPending || null);
+        const firstPending = merged.find((o) => !isOrderSuccessful(o)) || null;
+        setPendingReceipt(firstPending);
       }
     } finally {
       setIsRefreshingOrders(false);
