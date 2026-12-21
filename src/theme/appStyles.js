@@ -1,4 +1,5 @@
-import { Platform, StyleSheet } from 'react-native';
+import React, { useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 // ============================================================================
 // 1. DESIGN TOKENS  (Fresh orange #EA580C + slate navy, glass, gradients, motion)
@@ -7,7 +8,7 @@ import { Platform, StyleSheet } from 'react-native';
 export const fonts = {
   regular: Platform.select({ ios: 'System', android: 'sans-serif', default: 'System' }),
   medium: Platform.select({ ios: 'System', android: 'sans-serif-medium', default: 'System' }),
-  semiBold: Platform.select({ ios: 'System', android: 'sans-serif-semibold', default: 'System' }),
+  semiBold: Platform.select({ ios: 'System', android: 'sans-serif-medium', default: 'System' }),
   extraBold: Platform.select({ ios: 'System', android: 'sans-serif-black', default: 'System' }),
 };
 
@@ -693,3 +694,217 @@ export function createThemedStyles(theme = themes.light) {
 }
 
 export default appStyles;
+
+// ============================================================================
+// 4. EXTRA STYLES, HOVER EFFECTS AND NAVIGATION
+// ============================================================================
+export function createPlusStyles(theme = themes.light) {
+  const dark = theme.mode === 'dark';
+  const clear = dark ? 'rgba(19,26,38,0.55)' : 'rgba(255,255,255,0.55)';
+  // Phones have no backdrop blur here, so use a more solid fill there.
+  const fill = isWeb ? clear : theme.glassStrong;
+  const edge = dark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.9)';
+
+  return StyleSheet.create({
+    // Glass surfaces
+    glass: {
+      backgroundColor: fill, borderWidth: 1, borderColor: edge, borderRadius: radii.lg,
+      padding: spacing.md, gap: spacing.sm,
+      shadowColor: theme.shadow, shadowOpacity: dark ? 0.35 : 0.08, shadowRadius: 20,
+      shadowOffset: { width: 0, height: 8 },
+      ...webGlass(24), ...webTransition('transform, box-shadow, border-color', 200),
+    },
+    glassTint: { backgroundColor: theme.primarySoft, borderColor: theme.ring },
+
+    // Hover and press effects
+    lift: { transform: [{ translateY: -4 }], shadowOpacity: 0.2, shadowRadius: 26 },
+    grow: { transform: [{ scale: 1.03 }] },
+    glowRing: { borderColor: theme.primary, ...glow(theme.primary, 0.35, 20) },
+    slide: { transform: [{ translateX: 4 }], backgroundColor: theme.primarySoft },
+    press: { transform: [{ scale: 0.96 }], opacity: 0.9 },
+
+    // Background colour behind the glass, so the blur has something to show
+    blob: { position: 'absolute', borderRadius: radii.pill },
+
+    // Navigation
+    bar: {
+      flexDirection: 'row', padding: 6, gap: 4, borderRadius: radii.pill,
+      borderWidth: 1, borderColor: edge, backgroundColor: fill, ...webGlass(24),
+    },
+    item: {
+      minHeight: 44, paddingHorizontal: 16, borderRadius: radii.pill, flexDirection: 'row',
+      alignItems: 'center', justifyContent: 'center', gap: 8,
+      ...webTransition('transform, background-color, box-shadow', 180),
+    },
+    itemActive: {
+      backgroundColor: theme.primary, ...glow(theme.primary, 0.3, 12),
+      ...webGradient(theme.heroStart, theme.heroEnd),
+    },
+    label: { fontFamily: fonts.semiBold, fontSize: 13, color: theme.textSecondary },
+    labelActive: { color: theme.primaryText },
+    rail: {
+      width: 88, padding: spacing.sm, gap: spacing.sm, borderRightWidth: 1,
+      borderColor: edge, backgroundColor: fill, ...webGlass(24),
+    },
+    wide: { width: 240 },
+    stack: { flexDirection: 'column', gap: 2, paddingHorizontal: 4, minHeight: 56, borderRadius: radii.md },
+    start: { justifyContent: 'flex-start' },
+    crumbs: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+    fab: {
+      position: 'absolute', right: spacing.lg, bottom: 96, width: 58, height: 58,
+      borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center',
+      backgroundColor: theme.primary, ...glow(theme.primary, 0.4, 18),
+      ...webGradient(theme.heroStart, theme.heroEnd), ...webTransition('transform', 180),
+    },
+    fabText: { fontSize: 28, color: theme.primaryText },
+  });
+}
+
+// ---------- Hover wrapper: effect = 'lift' | 'grow' | 'glowRing' | 'slide' ----------
+export function Hoverable({ theme, effect = 'lift', style, children, ...props }) {
+  const s = createPlusStyles(theme);
+  const [hover, setHover] = useState(false);
+  const [focus, setFocus] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onHoverIn={() => setHover(true)}
+      onHoverOut={() => setHover(false)}
+      onFocus={() => setFocus(true)}
+      onBlur={() => setFocus(false)}
+      style={({ pressed }) => [style, hover && s[effect], focus && s.glowRing, pressed && s.press]}
+      {...props}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+export function GlassCard({ theme, onPress, tint, effect, style, children }) {
+  const s = createPlusStyles(theme);
+  const all = [s.glass, tint && s.glassTint, style];
+  if (!onPress) return <View style={all}>{children}</View>;
+  return <Hoverable theme={theme} effect={effect} style={all} onPress={onPress}>{children}</Hoverable>;
+}
+
+export function AuroraBackground({ theme = themes.light, children }) {
+  const s = createPlusStyles(theme);
+  const blur = isWeb ? { filter: 'blur(70px)' } : null;
+  const blob = (color, size, pos, opacity) => (
+    <View style={[s.blob, { backgroundColor: color, width: size, height: size, opacity }, pos, blur]} />
+  );
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.background, overflow: 'hidden' }}>
+      <View style={[StyleSheet.absoluteFill, { pointerEvents: 'none' }]}>
+        {blob(theme.heroStart, 320, { top: -80, right: -60 }, 0.3)}
+        {blob(theme.info, 280, { bottom: -60, left: -80 }, 0.16)}
+      </View>
+      {children}
+    </View>
+  );
+}
+
+// ---------- Navigation ----------
+// items = [{ key: 'tables', label: 'Tables', icon: '🍽️' }]
+function NavItem({ theme, item, active, onPress, style }) {
+  const s = createPlusStyles(theme);
+  const on = active === item.key;
+  return (
+    <Hoverable
+      theme={theme}
+      effect={on ? 'grow' : 'slide'}
+      style={[s.item, style, on && s.itemActive]}
+      onPress={() => onPress(item.key)}
+      accessibilityRole="tab"
+      accessibilityLabel={item.label}
+      accessibilityState={{ selected: on }}
+    >
+      {item.icon ? <Text>{item.icon}</Text> : null}
+      <Text style={[s.label, on && s.labelActive]}>{item.label}</Text>
+    </Hoverable>
+  );
+}
+
+// Scrolling pills: top tabs, menu categories, filters
+export function TopTabs({ theme, items, active, onChange }) {
+  const s = createPlusStyles(theme);
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}>
+      <View style={s.bar}>
+        {items.map((i) => <NavItem key={i.key} theme={theme} item={i} active={active} onPress={onChange} />)}
+      </View>
+    </ScrollView>
+  );
+}
+
+// Equal-width switch, e.g. Dine In / Take Away
+export function Segmented({ theme, items, active, onChange }) {
+  const s = createPlusStyles(theme);
+  return (
+    <View style={s.bar}>
+      {items.map((i) => <NavItem key={i.key} theme={theme} item={i} active={active} onPress={onChange} style={{ flex: 1 }} />)}
+    </View>
+  );
+}
+
+export function BottomBar({ theme, items, active, onChange }) {
+  const s = createPlusStyles(theme);
+  return (
+    <View style={[s.bar, { margin: spacing.sm, borderRadius: radii.xl }]}>
+      {items.map((i) => (
+        <NavItem key={i.key} theme={theme} item={i} active={active} onPress={onChange} style={[s.stack, { flex: 1 }]} />
+      ))}
+    </View>
+  );
+}
+
+export function SideMenu({ theme, items, active, onChange, expanded }) {
+  const s = createPlusStyles(theme);
+  return (
+    <View style={[s.rail, expanded && s.wide]}>
+      {items.map((i) => (
+        <NavItem key={i.key} theme={theme} item={i} active={active} onPress={onChange} style={expanded ? s.start : s.stack} />
+      ))}
+    </View>
+  );
+}
+
+export function Breadcrumbs({ theme, items, onChange }) {
+  const s = createPlusStyles(theme);
+  return (
+    <View style={s.crumbs}>
+      {items.map((i, n) => (
+        <React.Fragment key={i.key}>
+          {n > 0 && <Text style={s.label}>/</Text>}
+          <Hoverable theme={theme} effect="slide" style={{ padding: 6, borderRadius: radii.sm }} onPress={() => onChange(i.key)}>
+            <Text style={s.label}>{i.label}</Text>
+          </Hoverable>
+        </React.Fragment>
+      ))}
+    </View>
+  );
+}
+
+export function Fab({ theme, label = 'Add', icon = '+', onPress }) {
+  const s = createPlusStyles(theme);
+  return (
+    <Hoverable theme={theme} effect="grow" style={s.fab} onPress={onPress} accessibilityLabel={label}>
+      <Text style={s.fabText}>{icon}</Text>
+    </Hoverable>
+  );
+}
+
+// Picks the menu by screen width: full sidebar, slim rail, or bottom bar.
+export function AppShell({ theme, items, active, onChange, children }) {
+  const { width } = useWindowDimensions();
+  const phone = width < 700;
+  return (
+    <AuroraBackground theme={theme}>
+      <View style={{ flex: 1, flexDirection: phone ? 'column' : 'row' }}>
+        {!phone && <SideMenu theme={theme} items={items} active={active} onChange={onChange} expanded={width >= 1000} />}
+        <View style={{ flex: 1 }}>{children}</View>
+        {phone && <BottomBar theme={theme} items={items} active={active} onChange={onChange} />}
+      </View>
+    </AuroraBackground>
+  );
+}

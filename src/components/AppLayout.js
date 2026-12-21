@@ -135,13 +135,13 @@ export default function AppLayout({
                 </TouchableOpacity>
               </View>
 
-              {!!clientCode && (
+              {/* {!!clientCode && (
                 <View style={[styles.dbBox, { borderColor: border }]}>
                   <Text style={[styles.dbText, { color: textSecondary }]}>
                     DB: {clientCode}
                   </Text>
                 </View>
-              )}
+              )} */}
 
               <View style={styles.navList}>
                 {SIDEBAR_ITEMS.map((item) => {
@@ -225,11 +225,6 @@ export default function AppLayout({
             )}
             <View>
               <Text style={[styles.headerTitle, { color: text }]}>{title}</Text>
-              {!!clientCode && (
-                <Text style={[styles.headerSub, { color: textSecondary }]}>
-                  {clientCode}
-                </Text>
-              )}
             </View>
           </View>
 

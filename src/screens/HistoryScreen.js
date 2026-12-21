@@ -5,17 +5,41 @@ import { getOrderHistory, readLocalOrders } from '../services/restaurantApi';
 
 function mergeOrders(remoteOrders, localOrders) {
   const byRef = new Map();
-  const pushOrder = (order, idx) => {
+
+  const keyOf = (order, idx) =>
+    String(order?.order_ref || order?.orderRef || order?.id || `local-${idx}`);
+
+  (Array.isArray(remoteOrders) ? remoteOrders : []).forEach((order, idx) => {
     if (!order) return;
-    const key = String(
-      order?.order_ref || order?.orderRef || order?.id || `local-${idx}`
-    );
-    if (!byRef.has(key)) {
+    byRef.set(keyOf(order, idx), order);
+  });
+
+  (Array.isArray(localOrders) ? localOrders : []).forEach((order, idx) => {
+    if (!order) return;
+    const key = keyOf(order, idx);
+    const existing = byRef.get(key);
+    if (!existing) {
       byRef.set(key, order);
+      return;
     }
-  };
-  (Array.isArray(remoteOrders) ? remoteOrders : []).forEach(pushOrder);
-  (Array.isArray(localOrders) ? localOrders : []).forEach(pushOrder);
+    const existingStatus = String(
+      existing?.status || existing?.order_status || ''
+    ).toLowerCase();
+    const localStatus = String(
+      order?.status || order?.order_status || ''
+    ).toLowerCase();
+    const shouldKeepLocalStatus =
+      (!existingStatus || existingStatus === 'pending') &&
+      localStatus &&
+      localStatus !== 'pending';
+
+    byRef.set(key, {
+      ...existing,
+      ...order,
+      status: shouldKeepLocalStatus ? order.status : existing.status || order.status,
+    });
+  });
+
   return Array.from(byRef.values());
 }
 
@@ -70,9 +94,7 @@ export default function HistoryScreen({
         const firstPending = merged.find(
           (o) => String(o?.status || 'pending').toLowerCase() === 'pending'
         );
-        if (firstPending) {
-          setPendingReceipt(firstPending);
-        }
+        setPendingReceipt(firstPending || null);
       }
     } finally {
       setIsRefreshingOrders(false);
@@ -107,6 +129,8 @@ export default function HistoryScreen({
       <HistoryOrdersSection
         orders={orders}
         pendingReceipt={pendingReceipt}
+        themeMode={isDark ? 'dark' : 'light'}
+        isDark={isDark}
         clientCode={clientCode}
         branch={selectedBranch}
         customerName={customerName}

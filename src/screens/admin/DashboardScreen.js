@@ -134,9 +134,9 @@ export default function DashboardScreen({
             </View>
           </View>
 
-          <Text style={[styles.meta, { color: theme.textSecondary }]}>
+          {/* <Text style={[styles.meta, { color: theme.textSecondary }]}>
             Active Client Code: {clientCode || 'Not set'} ({tenantLabel})
-          </Text>
+          </Text> */}
         </View>
 
         <View style={styles.grid}>
@@ -189,9 +189,9 @@ export default function DashboardScreen({
             <Text style={[styles.modalTitle, { color: theme.text }]}>
               Where do you want to go?
             </Text>
-            <Text style={[styles.modalSub, { color: theme.textSecondary }]}>
+            {/* <Text style={[styles.modalSub, { color: theme.textSecondary }]}>
               Client: {tenantLabel}
-            </Text>
+            </Text> */}
 
             <TouchableOpacity
               onPress={() => handleChooseRoute('OrderFood')}

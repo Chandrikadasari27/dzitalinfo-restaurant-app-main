@@ -59,6 +59,31 @@ export function saveLocalOrder(order, { clientCode = '', mobile = '' } = {}) {
   return updated;
 }
 
+export function updateLocalOrderStatus(orderRef, status, { clientCode = '', mobile = '' } = {}) {
+  const activeClient = String(clientCode || getClientCode() || '').trim();
+  const cleanMobile = String(mobile || '').replace(/\D/g, '').slice(-10);
+  const key = ordersStorageKey(activeClient, cleanMobile);
+
+  const existing = readLocalOrders(activeClient, cleanMobile);
+  const targetRef = String(orderRef || '');
+  const updated = existing.map((o) =>
+    String(o?.order_ref || o?.orderRef || o?.id || '') === targetRef
+      ? { ...o, status }
+      : o
+  );
+
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(key, JSON.stringify(updated));
+      return updated;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  memoryOrders.set(key, updated);
+  return updated;
+}
+
 async function fetchJsonPayload(params, options = {}) {
   const url = buildRestUrl(params);
   const res = await fetch(url, options);
@@ -249,17 +274,34 @@ export async function getOrderHistory({
       ...row,
       id: String(row?.id ?? row?.order_ref ?? idx),
       order_ref: String(row?.order_ref ?? row?.id ?? `ORD-${idx + 1}`),
-      status: row?.status ?? row?.order_status ?? 'Pending',
+      status: row?.status ?? row?.order_status ?? '',
       created_at: row?.created_at ?? row?.date ?? row?.order_date ?? '',
       items: Array.isArray(row?.items) ? row.items : [],
     }));
 
-    const remoteRefs = new Set(remoteNormalized.map((r) => String(r.order_ref)));
-    const pendingLocalOnly = localCache.filter(
-      (local) => !remoteRefs.has(String(local?.order_ref ?? local?.id ?? ''))
+    const remoteByRef = new Map(
+      remoteNormalized.map((r) => [String(r.order_ref), r])
     );
 
-    return [...pendingLocalOnly, ...remoteNormalized];
+    const mergedLocal = localCache.map((local) => {
+      const ref = String(local?.order_ref ?? local?.orderRef ?? local?.id ?? '');
+      const remote = remoteByRef.get(ref);
+      if (!remote) return local;
+      return {
+        ...local,
+        ...remote,
+        status: remote.status || local.status || 'Pending',
+      };
+    });
+
+    const localRefs = new Set(
+      mergedLocal.map((l) => String(l?.order_ref ?? l?.orderRef ?? l?.id ?? ''))
+    );
+    const remoteOnly = remoteNormalized
+      .filter((r) => !localRefs.has(String(r.order_ref)))
+      .map((r) => ({ ...r, status: r.status || 'Pending' }));
+
+    return [...mergedLocal, ...remoteOnly];
   } catch {
     return localCache;
   }
@@ -332,10 +374,15 @@ export async function submitOrder({
     throw new Error(result?.message || `Order failed (${result.status})`);
   }
 
+  const initialStatus =
+    cleanPaymentMode === 'PAID' || cleanPaymentMode === 'UPI' || cleanPaymentMode === 'CARD'
+      ? 'Completed'
+      : 'Pending';
+
   const localRecord = {
     id: orderRef,
     order_ref: orderRef,
-    status: 'Pending',
+    status: initialStatus,
     payment_mode: cleanPaymentMode,
     created_at: now.toISOString(),
     table_name: tableName,

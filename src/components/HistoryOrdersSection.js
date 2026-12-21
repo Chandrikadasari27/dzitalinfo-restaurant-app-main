@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   buildThermalReceiptHtml,
   printReceiptViaIframe,
@@ -30,14 +30,51 @@ function toInputDate(dateObj) {
   return `${dateObj.getFullYear()}-${pad(dateObj.getMonth() + 1)}-${pad(dateObj.getDate())}`;
 }
 
+function getOrderRef(order) {
+  return order?.order_ref || order?.orderRef || order?.id || '';
+}
+
 function normalizeStatus(order) {
-  const s = String(order?.status || order?.order_status || 'pending')
+  if (
+    order?.checked_out ||
+    order?.transaction_number ||
+    order?.transactionNumber ||
+    String(order?.kot_status ?? '') === '1'
+  ) {
+    return 'Completed';
+  }
+  const rawStatus = String(
+    order?.status ??
+      order?.order_status ??
+      order?.payment_status ??
+      order?.kot_status ??
+      ''
+  )
     .trim()
     .toLowerCase();
-  if (['completed', 'paid', 'settled', 'billed'].includes(s)) return 'Completed';
-  if (['accepted', 'approved', 'confirmed', 'preparing', 'kot'].includes(s)) {
+
+  if (
+    ['completed', 'paid', 'settled', 'billed', 'delivered', 'success'].includes(
+      rawStatus
+    )
+  ) {
+    return 'Completed';
+  }
+  if (
+    ['accepted', 'approved', 'confirmed', 'preparing', 'kot'].includes(
+      rawStatus
+    )
+  ) {
     return 'Accepted';
   }
+
+  const mode = String(order?.payment_mode ?? order?.paymentMode ?? '')
+    .trim()
+    .toUpperCase();
+  if (['PAID', 'UPI', 'CARD', 'ONLINE', 'NETBANKING'].includes(mode)) {
+    return 'Completed';
+  }
+
   return 'Pending';
 }
 
@@ -65,31 +102,93 @@ function escapeCsv(val) {
   return str;
 }
 
-function statusBadgeStyle(status) {
+function statusBadgeStyle(status, isDark) {
   if (status === 'Completed') {
-    return {
-      background: '#ecfdf3',
-      color: '#067647',
-      border: '1px solid #abefc6',
-    };
+    return isDark
+      ? {
+          background: 'rgba(74, 222, 128, 0.16)',
+          color: '#4ADE80',
+          border: '1px solid rgba(74, 222, 128, 0.35)',
+        }
+      : {
+          background: '#ecfdf3',
+          color: '#067647',
+          border: '1px solid #abefc6',
+        };
   }
   if (status === 'Accepted') {
-    return {
-      background: '#eff8ff',
-      color: '#175cd3',
-      border: '1px solid #b2ddff',
-    };
+    return isDark
+      ? {
+          background: 'rgba(56, 189, 248, 0.16)',
+          color: '#38BDF8',
+          border: '1px solid rgba(56, 189, 248, 0.35)',
+        }
+      : {
+          background: '#eff8ff',
+          color: '#175cd3',
+          border: '1px solid #b2ddff',
+        };
   }
-  return {
-    background: '#fff7ed',
-    color: '#c2410c',
-    border: '1px solid #fed7aa',
-  };
+  return isDark
+    ? {
+        background: 'rgba(249, 115, 22, 0.18)',
+        color: '#FDBA74',
+        border: '1px solid rgba(249, 115, 22, 0.4)',
+      }
+    : {
+        background: '#fff7ed',
+        color: '#c2410c',
+        border: '1px solid #fed7aa',
+      };
+}
+
+function useResolvedDark(themeMode, isDarkProp) {
+  const [systemDark, setSystemDark] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const attrDark =
+      document?.documentElement?.getAttribute('data-theme') === 'dark';
+    const mediaDark = window.matchMedia?.(
+      '(prefers-color-scheme: dark)'
+    ).matches;
+    return Boolean(attrDark || mediaDark);
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const update = () => {
+      const attrDark =
+        document?.documentElement?.getAttribute('data-theme') === 'dark';
+      setSystemDark(Boolean(attrDark || mq.matches));
+    };
+    update();
+    mq.addEventListener?.('change', update);
+    const obs =
+      typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(update)
+        : null;
+    obs?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'class'],
+    });
+    return () => {
+      mq.removeEventListener?.('change', update);
+      obs?.disconnect();
+    };
+  }, []);
+
+  if (typeof isDarkProp === 'boolean') return isDarkProp;
+  if (themeMode === 'dark') return true;
+  if (themeMode === 'light') return false;
+  return systemDark;
 }
 
 export default function HistoryOrdersSection({
   orders = [],
   pendingReceipt = null,
+  showPendingAfterCheckout = false,
+  themeMode,
+  isDark: isDarkProp,
   clientCode = 'mpdggnaz_mvinnhotel',
   branch = '',
   customerName = '',
@@ -100,6 +199,7 @@ export default function HistoryOrdersSection({
   onRefresh,
   isRefreshing = false,
 }) {
+  const resolvedIsDark = useResolvedDark(themeMode, isDarkProp);
   const [searchQuery, setSearchQuery] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -108,13 +208,18 @@ export default function HistoryOrdersSection({
   const [exportNotice, setExportNotice] = useState('');
 
   const activePending = useMemo(() => {
-    if (pendingReceipt) return pendingReceipt;
+    if (pendingReceipt && normalizeStatus(pendingReceipt) === 'Pending') {
+      return pendingReceipt;
+    }
+    if (!showPendingAfterCheckout) return null;
     return orders.find((o) => normalizeStatus(o) === 'Pending') || null;
-  }, [pendingReceipt, orders]);
+  }, [pendingReceipt, showPendingAfterCheckout, orders]);
 
   const summary = useMemo(() => {
     const totalCount = orders.length;
-    const pendingCount = orders.filter((o) => normalizeStatus(o) === 'Pending').length;
+    const pendingCount = orders.filter(
+      (o) => normalizeStatus(o) === 'Pending'
+    ).length;
     const settledCount = orders.filter((o) => {
       const st = normalizeStatus(o);
       return st === 'Accepted' || st === 'Completed';
@@ -123,10 +228,18 @@ export default function HistoryOrdersSection({
     return { totalCount, pendingCount, settledCount, totalSpend };
   }, [orders]);
 
+  useEffect(() => {
+    if (statusFilter === 'Pending' && summary.pendingCount === 0) {
+      setStatusFilter('ALL');
+    }
+  }, [statusFilter, summary.pendingCount]);
+
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const fromTime = fromDate ? new Date(`${fromDate}T00:00:00`).getTime() : null;
-    const toTime = toDate ? new Date(`${toDate}T23:59:59.999`).getTime() : null;
+    const toTime = toDate
+      ? new Date(`${toDate}T23:59:59.999`).getTime()
+      : null;
 
     return orders.filter((order) => {
       const status = normalizeStatus(order);
@@ -137,8 +250,10 @@ export default function HistoryOrdersSection({
       if (toTime !== null && (!d || d.getTime() > toTime)) return false;
 
       if (!q) return true;
-      const ref = String(order?.order_ref || order?.orderRef || order?.id || '').toLowerCase();
-      const table = String(order?.table_name || order?.tableName || '').toLowerCase();
+      const ref = String(getOrderRef(order)).toLowerCase();
+      const table = String(
+        order?.table_name || order?.tableName || ''
+      ).toLowerCase();
       const itemsText = getOrderItems(order)
         .map((i) => String(i.item_name || i.name || ''))
         .join(' ')
@@ -166,12 +281,17 @@ export default function HistoryOrdersSection({
     ];
     const rows = filteredOrders.map((order) => {
       const d = parseOrderDate(order);
-      const dateStr = d ? d.toLocaleString('en-IN') : String(order?.created_at || '');
+      const dateStr = d
+        ? d.toLocaleString('en-IN')
+        : String(order?.created_at || '');
       const itemsStr = getOrderItems(order)
-        .map((i) => `${i.item_name || i.name || 'Item'} x${i.item_qty ?? i.qty ?? 1}`)
+        .map(
+          (i) =>
+            `${i.item_name || i.name || 'Item'} x${i.item_qty ?? i.qty ?? 1}`
+        )
         .join('; ');
       return [
-        order?.order_ref || order?.orderRef || order?.id || '',
+        getOrderRef(order),
         dateStr,
         normalizeStatus(order),
         order?.table_name || order?.tableName || '',
@@ -200,10 +320,13 @@ export default function HistoryOrdersSection({
       .map((order) => {
         const d = parseOrderDate(order);
         const dateStr = d ? d.toLocaleString('en-IN') : '-';
-        const ref = order?.order_ref || order?.orderRef || order?.id || '-';
+        const ref = getOrderRef(order) || '-';
         const status = normalizeStatus(order);
         const items = getOrderItems(order)
-          .map((i) => `${i.item_name || i.name || 'Item'} (x${i.item_qty ?? i.qty ?? 1})`)
+          .map(
+            (i) =>
+              `${i.item_name || i.name || 'Item'} (x${i.item_qty ?? i.qty ?? 1})`
+          )
           .join(', ');
         return `<tr>
           <td>${ref}</td>
@@ -307,18 +430,52 @@ export default function HistoryOrdersSection({
     customerMobile,
   ]);
 
+  const palette = resolvedIsDark
+    ? {
+        surface: '#131A26',
+        surfaceAlt: '#1A2232',
+        border: '#253146',
+        text: '#F1F5F9',
+        textMuted: '#9AA6B8',
+        pendingBg: 'rgba(249, 115, 22, 0.10)',
+        pendingBorder: 'rgba(249, 115, 22, 0.45)',
+        pendingDivider: 'rgba(253, 186, 116, 0.25)',
+        pendingText: '#F1F5F9',
+        pendingMuted: '#9AA6B8',
+        btnSecBg: '#1A2232',
+        btnSecText: '#F1F5F9',
+        btnSecBorder: '#384763',
+        shadow: '0 8px 24px rgba(2, 6, 23, 0.35)',
+      }
+    : {
+        surface: '#FFFFFF',
+        surfaceAlt: '#F8FAFC',
+        border: '#E5E7EB',
+        text: '#111827',
+        textMuted: '#6B7280',
+        pendingBg: '#FFF7ED',
+        pendingBorder: '#FDBA74',
+        pendingDivider: '#FED7AA',
+        pendingText: '#111827',
+        pendingMuted: '#4B5563',
+        btnSecBg: '#FFFFFF',
+        btnSecText: '#1F2937',
+        btnSecBorder: '#D1D5DB',
+        shadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
+      };
+
   const cardStyle = {
-    background: '#ffffff',
-    border: '1px solid #e5e7eb',
+    background: palette.surface,
+    border: `1px solid ${palette.border}`,
     borderRadius: 14,
     padding: 16,
-    boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
+    boxShadow: palette.shadow,
   };
 
   const primaryBtnStyle = {
-    background: '#ea580c',
-    color: '#ffffff',
-    border: '1px solid #ea580c',
+    background: resolvedIsDark ? '#F97316' : '#EA580C',
+    color: '#FFFFFF',
+    border: `1px solid ${resolvedIsDark ? '#F97316' : '#EA580C'}`,
     borderRadius: 8,
     padding: '8px 14px',
     fontSize: 13,
@@ -327,9 +484,9 @@ export default function HistoryOrdersSection({
   };
 
   const secondaryBtnStyle = {
-    background: '#ffffff',
-    color: '#1f2937',
-    border: '1px solid #d1d5db',
+    background: palette.btnSecBg,
+    color: palette.btnSecText,
+    border: `1px solid ${palette.btnSecBorder}`,
     borderRadius: 8,
     padding: '8px 14px',
     fontSize: 13,
@@ -338,16 +495,23 @@ export default function HistoryOrdersSection({
   };
 
   const inputStyle = {
-    background: '#ffffff',
-    color: '#111827',
-    border: '1px solid #d1d5db',
+    background: palette.surfaceAlt,
+    color: palette.text,
+    border: `1px solid ${palette.border}`,
     borderRadius: 8,
     padding: '8px 12px',
     fontSize: 13,
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24 }}>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 16,
+        paddingBottom: 24,
+      }}
+    >
       {/* Summary Strip */}
       <div
         style={{
@@ -357,59 +521,102 @@ export default function HistoryOrdersSection({
         }}
       >
         <div style={cardStyle}>
-          <div style={{ fontSize: 12, color: '#6b7280' }}>Total Orders</div>
-          <div style={{ fontSize: 20, fontWeight: 700, color: '#111827', marginTop: 4 }}>
+          <div style={{ fontSize: 12, color: palette.textMuted }}>
+            Total Orders
+          </div>
+          <div
+            style={{
+              fontSize: 20,
+              fontWeight: 700,
+              color: palette.text,
+              marginTop: 4,
+            }}
+          >
             {summary.totalCount}
           </div>
         </div>
         <div style={cardStyle}>
-          <div style={{ fontSize: 12, color: '#6b7280' }}>Pending</div>
-          <div style={{ fontSize: 20, fontWeight: 700, color: '#ea580c', marginTop: 4 }}>
+          <div style={{ fontSize: 12, color: palette.textMuted }}>Pending</div>
+          <div
+            style={{
+              fontSize: 20,
+              fontWeight: 700,
+              color: '#F97316',
+              marginTop: 4,
+            }}
+          >
             {summary.pendingCount}
           </div>
         </div>
         <div style={cardStyle}>
-          <div style={{ fontSize: 12, color: '#6b7280' }}>Accepted / Completed</div>
-          <div style={{ fontSize: 20, fontWeight: 700, color: '#111827', marginTop: 4 }}>
+          <div style={{ fontSize: 12, color: palette.textMuted }}>
+            Accepted / Completed
+          </div>
+          <div
+            style={{
+              fontSize: 20,
+              fontWeight: 700,
+              color: palette.text,
+              marginTop: 4,
+            }}
+          >
             {summary.settledCount}
           </div>
         </div>
         <div style={cardStyle}>
-          <div style={{ fontSize: 12, color: '#6b7280' }}>Total Volume</div>
-          <div style={{ fontSize: 20, fontWeight: 700, color: '#111827', marginTop: 4 }}>
+          <div style={{ fontSize: 12, color: palette.textMuted }}>
+            Total Volume
+          </div>
+          <div
+            style={{
+              fontSize: 20,
+              fontWeight: 700,
+              color: palette.text,
+              marginTop: 4,
+            }}
+          >
             {formatCurrency(summary.totalSpend)}
           </div>
         </div>
       </div>
 
       {/* Pending Receipt Card + Refresh */}
-      <div
-        style={{
-          background: '#fffaf5',
-          border: '1px solid #fdba74',
-          borderRadius: 14,
-          padding: 18,
-          boxShadow: '0 1px 2px rgba(234, 88, 12, 0.06)',
-        }}
-      >
+      {activePending && (
         <div
           style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: 12,
+            background: palette.pendingBg,
+            border: `1px solid ${palette.pendingBorder}`,
+            borderRadius: 14,
+            padding: 18,
+            boxShadow: palette.shadow,
           }}
         >
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 16, fontWeight: 700, color: '#111827' }}>
-                Pending Receipt
-              </span>
-              {activePending && (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 12,
+            }}
+          >
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span
                   style={{
-                    ...statusBadgeStyle(normalizeStatus(activePending)),
+                    fontSize: 16,
+                    fontWeight: 700,
+                    color: palette.pendingText,
+                  }}
+                >
+                  Pending Receipt
+                </span>
+                <span
+                  style={{
+                    ...statusBadgeStyle(
+                      normalizeStatus(activePending),
+                      resolvedIsDark
+                    ),
                     borderRadius: 999,
                     padding: '2px 10px',
                     fontSize: 11,
@@ -418,17 +625,19 @@ export default function HistoryOrdersSection({
                 >
                   {normalizeStatus(activePending)}
                 </span>
-              )}
+              </div>
+              <div
+                style={{
+                  fontSize: 13,
+                  color: palette.pendingMuted,
+                  marginTop: 4,
+                }}
+              >
+                Ref: {getOrderRef(activePending) || 'N/A'}
+              </div>
             </div>
-            <div style={{ fontSize: 13, color: '#4b5563', marginTop: 4 }}>
-              {activePending
-                ? `Ref: ${activePending.order_ref || activePending.orderRef || activePending.id || 'N/A'}`
-                : 'No pending receipt right now'}
-            </div>
-          </div>
 
-          <div style={{ display: 'flex', gap: 8 }}>
-            {activePending && (
+            <div style={{ display: 'flex', gap: 8 }}>
               <button
                 type="button"
                 onClick={() => setInvoiceOrder(activePending)}
@@ -436,32 +645,30 @@ export default function HistoryOrdersSection({
               >
                 Print Invoice
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => onRefresh && onRefresh()}
-              disabled={isRefreshing}
-              style={{
-                ...secondaryBtnStyle,
-                opacity: isRefreshing ? 0.7 : 1,
-              }}
-            >
-              {isRefreshing ? 'Refreshing...' : 'Refresh'}
-            </button>
+              <button
+                type="button"
+                onClick={() => onRefresh && onRefresh()}
+                disabled={isRefreshing}
+                style={{
+                  ...secondaryBtnStyle,
+                  opacity: isRefreshing ? 0.7 : 1,
+                }}
+              >
+                {isRefreshing ? 'Refreshing...' : 'Refresh'}
+              </button>
+            </div>
           </div>
-        </div>
 
-        {activePending && (
           <div
             style={{
               marginTop: 12,
               paddingTop: 12,
-              borderTop: '1px dashed #fed7aa',
+              borderTop: `1px dashed ${palette.pendingDivider}`,
               display: 'flex',
               flexWrap: 'wrap',
               gap: 20,
               fontSize: 13,
-              color: '#374151',
+              color: palette.pendingText,
             }}
           >
             <div>
@@ -474,8 +681,8 @@ export default function HistoryOrdersSection({
               <strong>Total:</strong> {formatCurrency(getOrderTotal(activePending))}
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Filters + CSV / PDF Exports */}
       <div style={cardStyle}>
@@ -488,7 +695,14 @@ export default function HistoryOrdersSection({
             justifyContent: 'space-between',
           }}
         >
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 8,
+              alignItems: 'center',
+            }}
+          >
             <input
               type="search"
               value={searchQuery}
@@ -496,7 +710,15 @@ export default function HistoryOrdersSection({
               placeholder="Search ref, item, table..."
               style={{ ...inputStyle, minWidth: 200 }}
             />
-            <label style={{ fontSize: 12, color: '#4b5563', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <label
+              style={{
+                fontSize: 12,
+                color: palette.textMuted,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
               From
               <input
                 type="date"
@@ -505,7 +727,15 @@ export default function HistoryOrdersSection({
                 style={inputStyle}
               />
             </label>
-            <label style={{ fontSize: 12, color: '#4b5563', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <label
+              style={{
+                fontSize: 12,
+                color: palette.textMuted,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
               To
               <input
                 type="date"
@@ -520,24 +750,40 @@ export default function HistoryOrdersSection({
               style={inputStyle}
             >
               <option value="ALL">All Statuses</option>
-              <option value="Pending">Pending</option>
+              {summary.pendingCount > 0 && <option value="Pending">Pending</option>}
               <option value="Accepted">Accepted</option>
               <option value="Completed">Completed</option>
             </select>
           </div>
 
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" onClick={handleExportCsv} style={secondaryBtnStyle}>
+            <button
+              type="button"
+              onClick={() => onRefresh && onRefresh()}
+              disabled={isRefreshing}
+              style={secondaryBtnStyle}
+            >
+              {isRefreshing ? 'Refreshing...' : 'Refresh'}
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              style={secondaryBtnStyle}
+            >
               Export CSV/Excel
             </button>
-            <button type="button" onClick={handleExportPdfSummary} style={secondaryBtnStyle}>
+            <button
+              type="button"
+              onClick={handleExportPdfSummary}
+              style={secondaryBtnStyle}
+            >
               Export PDF
             </button>
           </div>
         </div>
 
         {exportNotice && (
-          <div style={{ fontSize: 12, color: '#b45309', marginTop: 10 }}>
+          <div style={{ fontSize: 12, color: '#F59E0B', marginTop: 10 }}>
             {exportNotice}
           </div>
         )}
@@ -546,13 +792,13 @@ export default function HistoryOrdersSection({
       {/* Orders List + Print Invoice */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {filteredOrders.length === 0 ? (
-          <div style={{ ...cardStyle, color: '#6b7280', fontSize: 14 }}>
+          <div style={{ ...cardStyle, color: palette.textMuted, fontSize: 14 }}>
             No orders match the current filter.
           </div>
         ) : (
           filteredOrders.map((order, idx) => {
             const status = normalizeStatus(order);
-            const ref = order?.order_ref || order?.orderRef || order?.id || `ORD-${idx + 1}`;
+            const ref = getOrderRef(order) || `ORD-${idx + 1}`;
             const dateObj = parseOrderDate(order);
             const items = getOrderItems(order);
 
@@ -570,10 +816,12 @@ export default function HistoryOrdersSection({
               >
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontWeight: 700, color: '#111827' }}>#{ref}</span>
+                    <span style={{ fontWeight: 700, color: palette.text }}>
+                      #{ref}
+                    </span>
                     <span
                       style={{
-                        ...statusBadgeStyle(status),
+                        ...statusBadgeStyle(status, resolvedIsDark),
                         borderRadius: 999,
                         padding: '2px 10px',
                         fontSize: 11,
@@ -583,12 +831,27 @@ export default function HistoryOrdersSection({
                       {status}
                     </span>
                   </div>
-                  <div style={{ fontSize: 12, color: '#6b7280', marginTop: 4 }}>
-                    Date: {dateObj ? dateObj.toLocaleString('en-IN') : order?.created_at || 'N/A'}
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: palette.textMuted,
+                      marginTop: 4,
+                    }}
+                  >
+                    Date:{' '}
+                    {dateObj
+                      ? dateObj.toLocaleString('en-IN')
+                      : order?.created_at || 'N/A'}
                     {order?.table_name ? ` • Table: ${order.table_name}` : ''}
                   </div>
                   {items.length > 0 && (
-                    <div style={{ fontSize: 13, color: '#374151', marginTop: 6 }}>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        color: palette.text,
+                        marginTop: 6,
+                      }}
+                    >
                       {items
                         .map(
                           (i) =>
@@ -597,7 +860,13 @@ export default function HistoryOrdersSection({
                         .join(', ')}
                     </div>
                   )}
-                  <div style={{ fontWeight: 700, color: '#111827', marginTop: 6 }}>
+                  <div
+                    style={{
+                      fontWeight: 700,
+                      color: palette.text,
+                      marginTop: 6,
+                    }}
+                  >
                     Total: {formatCurrency(getOrderTotal(order))}
                   </div>
                 </div>
@@ -607,7 +876,9 @@ export default function HistoryOrdersSection({
                   onClick={() => setInvoiceOrder(order)}
                   style={status === 'Pending' ? secondaryBtnStyle : primaryBtnStyle}
                 >
-                  {status === 'Pending' ? 'Preview / Print Invoice' : 'Print Bill'}
+                  {status === 'Pending'
+                    ? 'Preview / Print Invoice'
+                    : 'Print Bill'}
                 </button>
               </div>
             );
@@ -621,7 +892,7 @@ export default function HistoryOrdersSection({
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(17, 24, 39, 0.6)',
+            background: 'rgba(2, 6, 23, 0.72)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -631,8 +902,9 @@ export default function HistoryOrdersSection({
         >
           <div
             style={{
-              background: '#ffffff',
-              color: '#111827',
+              background: palette.surface,
+              color: palette.text,
+              border: `1px solid ${palette.border}`,
               borderRadius: 14,
               padding: 18,
               width: '100%',
@@ -640,14 +912,26 @@ export default function HistoryOrdersSection({
               maxHeight: '92dvh',
               display: 'flex',
               flexDirection: 'column',
-              boxShadow: '0 20px 40px rgba(0, 0, 0, 0.25)',
+              boxShadow: '0 20px 40px rgba(0, 0, 0, 0.35)',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <h3 style={{ margin: 0, color: '#ea580c', fontSize: 16 }}>Thermal Invoice Preview</h3>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 10,
+              }}
+            >
+              <h3 style={{ margin: 0, color: '#F97316', fontSize: 16 }}>
+                Thermal Invoice Preview
+              </h3>
               <span
                 style={{
-                  ...statusBadgeStyle(normalizeStatus(invoiceOrder)),
+                  ...statusBadgeStyle(
+                    normalizeStatus(invoiceOrder),
+                    resolvedIsDark
+                  ),
                   borderRadius: 999,
                   padding: '2px 10px',
                   fontSize: 11,
@@ -665,9 +949,9 @@ export default function HistoryOrdersSection({
                 width: '100%',
                 minHeight: 380,
                 flex: '1 1 auto',
-                border: '1px dashed #cbd5e1',
+                border: `1px dashed ${palette.border}`,
                 borderRadius: 8,
-                background: '#fafafa',
+                background: '#FFFFFF',
               }}
             />
 
@@ -680,13 +964,25 @@ export default function HistoryOrdersSection({
                 marginTop: 14,
               }}
             >
-              <button type="button" onClick={() => setInvoiceOrder(null)} style={secondaryBtnStyle}>
+              <button
+                type="button"
+                onClick={() => setInvoiceOrder(null)}
+                style={secondaryBtnStyle}
+              >
                 Close
               </button>
-              <button type="button" onClick={triggerBluetoothPrint} style={secondaryBtnStyle}>
+              <button
+                type="button"
+                onClick={triggerBluetoothPrint}
+                style={secondaryBtnStyle}
+              >
                 📶 RawBT
               </button>
-              <button type="button" onClick={triggerPrint} style={primaryBtnStyle}>
+              <button
+                type="button"
+                onClick={triggerPrint}
+                style={primaryBtnStyle}
+              >
                 Print Invoice
               </button>
             </div>
